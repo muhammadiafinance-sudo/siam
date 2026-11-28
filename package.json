@@ -5,7 +5,8 @@
   "description": "Sunnah - web app + Android app (Capacitor)",
   "scripts": {
     "build:www": "node scripts/build-www.js",
-    "build:firebase": "esbuild src/firebase-entry.js --bundle --minify --format=iife --target=es2019 --outfile=vendor/firebase.js"
+    "build:firebase": "esbuild src/firebase-entry.js --bundle --minify --format=iife --target=es2019 --outfile=vendor/firebase.js",
+    "build:pdf": "esbuild src/pdf-entry.js --bundle --minify --format=iife --target=es2019 --alias:html2canvas=./src/empty.js --alias:dompurify=./src/empty.js --alias:canvg=./src/empty.js --outfile=vendor/pdf.js"
   },
   "dependencies": {
     "@capacitor-community/file-opener": "^8.0.1",
@@ -19,6 +20,8 @@
   "devDependencies": {
     "@capacitor/assets": "4.0.0",
     "@capacitor/cli": "8.6.2",
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9"
   }
 }

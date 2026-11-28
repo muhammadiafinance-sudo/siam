@@ -291,6 +291,9 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
 .seg button{flex:1;white-space:nowrap;border:0;background:transparent;padding:10px 6px;border-radius:8px;font-weight:600;font-size:14px;color:var(--muted);cursor:pointer}
 .seg button.on{background:#fff;color:var(--purple);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .tx-a.neu{color:var(--blue)}
+.share-pdf{flex:1 1 100%;padding:12px}
+@media(min-width:600px){.share-pdf{flex:0 0 auto}}
+.st-tbl tr.st-top td{border-top:0;border-bottom:2px solid var(--navy)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .chips button{border:1px solid var(--line);background:#fff;color:var(--text);border-radius:18px;padding:7px 13px;font-size:13px;font-weight:600;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
 .chips button.on{background:var(--navy);border-color:var(--navy);color:#fff}
@@ -436,6 +439,7 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
       <div class="row stmt-period">
         <input type="date" id="cFrom" style="flex:1;min-width:130px">
         <input type="date" id="cTo" style="flex:1;min-width:130px">
+        <button class="btn btn-p share-pdf" onclick="sharePdf('cLedger')">Share PDF</button>
       </div>
       <div id="cLedger"></div>
     </div></div></div>
@@ -452,6 +456,7 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
       <div class="row stmt-period">
         <input type="date" id="pFrom" style="flex:1;min-width:130px">
         <input type="date" id="pTo" style="flex:1;min-width:130px">
+        <button class="btn btn-p share-pdf" onclick="sharePdf('pfStmt')">Share PDF</button>
       </div>
       <div id="pfStmt"></div>
     </div></div></div>
@@ -514,6 +519,7 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
     <div class="row stmt-period">
       <input type="date" id="sFrom" style="flex:1;min-width:130px">
       <input type="date" id="sTo" style="flex:1;min-width:130px">
+      <button class="btn btn-p share-pdf" onclick="sharePdf('sLedger')">Share PDF</button>
     </div>
     <div id="sLedger"></div>
     </div></div>
@@ -739,35 +745,96 @@ function paySub(t){
 const fmtN=n=>r2(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const fmtDs=s=>{const [y,m,d]=s.split('-');return `<div class="dt">${d} ${MON[+m-1]}</div><div class="yr">${y}</div>`;};
 // Formal bank-style statement. rows: oldest first {date,title,sub,amt}; amounts before `from` roll into the opening balance.
-function stmtHTML(o){
+// Statement data (newest entry first), shared by the on-screen statement and the PDF.
+const STMT={};
+function stmtData(o){
   const from=o.from,to=o.to;let open=o.opening||0;const list=[];
   o.rows.forEach(r=>{if(from&&r.date<from)open+=r.amt;else if(!to||r.date<=to)list.push(r);});
   let bal=open,cr=0,dr=0,nc=0,nd=0;
-  const nar=window.innerWidth<600,cols=nar?4:5;
-  const body=list.map(r=>{bal+=r.amt;if(r.amt>0){cr+=r.amt;nc++;}else if(r.amt<0){dr-=r.amt;nd++;}
-    return `<tr><td>${fmtDs(r.date)}</td><td><div class="ds">${r.title}</div>${r.sub?`<div class="ss">${r.sub}</div>`:''}</td>
-      ${nar?`<td class="n ${r.amt<0?'dr':'cr'}">${r.amt<0?'−':'+'}${fmtN(Math.abs(r.amt))}</td>`
-        :`<td class="n dr">${r.amt<0?fmtN(-r.amt):''}</td><td class="n cr">${r.amt>0?fmtN(r.amt):''}</td>`}<td class="n bl">${fmtN(bal)}</td></tr>`;}).join('');
+  const rows=list.map(r=>{bal+=r.amt;if(r.amt>0){cr+=r.amt;nc++;}else if(r.amt<0){dr-=r.amt;nd++;}return Object.assign({},r,{bal});}).reverse();
   const p1=from||(list[0]&&list[0].date)||o.since||today(),p2=to||today();
+  return {doc:o.doc||'Statement of Account',name:o.name,meta:o.meta.filter(m=>m[1]),p1,p2,open,cr,dr,nc,nd,close:bal,rows};
+}
+function stmtHTML(o,id){
+  const d=stmtData(o);if(id)STMT[id]=d;
+  const nar=window.innerWidth<600,cols=nar?4:5;
+  const body=d.rows.map(r=>`<tr><td>${fmtDs(r.date)}</td><td><div class="ds">${r.title}</div>${r.sub?`<div class="ss">${r.sub}</div>`:''}</td>
+      ${nar?`<td class="n ${r.amt<0?'dr':'cr'}">${r.amt<0?'−':'+'}${fmtN(Math.abs(r.amt))}</td>`
+        :`<td class="n dr">${r.amt<0?fmtN(-r.amt):''}</td><td class="n cr">${r.amt>0?fmtN(r.amt):''}</td>`}<td class="n bl">${fmtN(r.bal)}</td></tr>`).join('');
   return `<div class="stmt">
-    <div class="st-head"><div><div class="st-doc">${o.doc||'Statement of Account'}</div><div class="st-name">${esc(o.name)}</div></div>
+    <div class="st-head"><div><div class="st-doc">${d.doc}</div><div class="st-name">${esc(d.name)}</div></div>
       <div class="st-brand"><b>SUNNAH</b>Generated ${fmtD(today())}</div></div>
-    <div class="st-meta">${o.meta.filter(m=>m[1]).map(m=>`<div><span>${m[0]}</span><b>${esc(m[1])}</b></div>`).join('')}
-      <div class="full"><span>Period</span><b>${fmtD(p1)} – ${fmtD(p2)}</b></div><div><span>Currency</span><b>BDT</b></div></div>
+    <div class="st-meta">${d.meta.map(m=>`<div><span>${m[0]}</span><b>${esc(m[1])}</b></div>`).join('')}
+      <div class="full"><span>Period</span><b>${fmtD(d.p1)} – ${fmtD(d.p2)}</b></div><div><span>Currency</span><b>BDT</b></div></div>
     <div class="st-sum">
-      <div><span>Opening Balance</span><b>${fmtN(open)}</b></div>
-      <div><span>Total Credits</span><b class="green">${fmtN(cr)}</b><small>${nc} entr${nc===1?'y':'ies'}</small></div>
-      <div><span>Total Debits</span><b class="red">${fmtN(dr)}</b><small>${nd} entr${nd===1?'y':'ies'}</small></div>
-      <div><span>Closing Balance</span><b>${fmtN(bal)}</b></div>
+      <div><span>Opening Balance</span><b>${fmtN(d.open)}</b></div>
+      <div><span>Total Credits</span><b class="green">${fmtN(d.cr)}</b><small>${d.nc} entr${d.nc===1?'y':'ies'}</small></div>
+      <div><span>Total Debits</span><b class="red">${fmtN(d.dr)}</b><small>${d.nd} entr${d.nd===1?'y':'ies'}</small></div>
+      <div><span>Closing Balance</span><b>${fmtN(d.close)}</b></div>
     </div>
     <table class="st-tbl${nar?' nar':''}">
       <thead><tr><th class="w-dt">Date</th><th>Particulars</th>${nar?'<th class="n w-am">Amount</th>':'<th class="n w-am">Debit</th><th class="n w-am">Credit</th>'}<th class="n w-bl">Balance</th></tr></thead>
-      <tbody><tr class="st-ob"><td colspan="${cols-1}">Balance brought forward</td><td class="n">${fmtN(open)}</td></tr>
+      <tbody><tr class="st-cb st-top"><td colspan="${cols-1}">Closing balance</td><td class="n">${fmtN(d.close)}</td></tr>
       ${body||`<tr><td colspan="${cols}" class="st-empty">No transactions in this period</td></tr>`}
-      <tr class="st-cb"><td colspan="${cols-1}">Closing balance</td><td class="n">${fmtN(bal)}</td></tr></tbody>
+      <tr class="st-ob"><td colspan="${cols-1}">Balance brought forward</td><td class="n">${fmtN(d.open)}</td></tr></tbody>
     </table>
     <div class="st-foot">This is a system generated statement and does not require a signature.</div>
   </div>`;
+}
+
+/* ---------- statement PDF + share ---------- */
+let pdfLoading=null;
+function loadPdfLib(){
+  if(window.PDFLIB)return Promise.resolve();
+  return pdfLoading||(pdfLoading=new Promise((ok,no)=>{const sc=document.createElement('script');sc.src='vendor/pdf.js';sc.onload=ok;sc.onerror=()=>{pdfLoading=null;no(new Error('PDF tool could not load'));};document.head.appendChild(sc);}));
+}
+// standard PDF fonts only cover Latin text: turn symbols into plain equivalents
+const pdfTxt=h=>{const t=document.createElement('div');t.innerHTML=String(h==null?'':h);return t.textContent.replace(/৳\s?/g,'Tk ').replace(/[−–—]/g,'-').replace(/[^\x20-\x7E\xA0-\xFF\n]/g,'?');};
+function makePdf(d){
+  const {jsPDF,autoTable}=window.PDFLIB,doc=new jsPDF({unit:'mm',format:'a4'}),W=210,M=14,navy=[11,61,117],muted=[110,115,120];
+  doc.setFillColor(...navy);doc.rect(0,0,W,24,'F');
+  doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(17);doc.text('SUNNAH',M,15);
+  doc.setFontSize(10);doc.text(pdfTxt(d.doc).toUpperCase(),W-M,11,{align:'right'});
+  doc.setFont('helvetica','normal');doc.setFontSize(8.5);doc.text('Generated '+pdfTxt(fmtD(today())),W-M,17,{align:'right'});
+  doc.setTextColor(...navy);doc.setFont('helvetica','bold');doc.setFontSize(15);doc.text(pdfTxt(d.name),M,35);
+  const meta=d.meta.concat([['Period',fmtD(d.p1)+' - '+fmtD(d.p2)],['Currency','BDT']]);
+  let y=43;meta.forEach((m,i)=>{const x=M+(i%2)*92;if(i%2===0&&i)y+=10;doc.setFont('helvetica','bold');doc.setFontSize(7);doc.setTextColor(...muted);doc.text(pdfTxt(m[0]).toUpperCase(),x,y);
+    doc.setFont('helvetica','normal');doc.setFontSize(10);doc.setTextColor(26,29,33);doc.text(pdfTxt(m[1]),x,y+4.6);});
+  y+=12;const bw=(W-2*M)/4,box=[['Opening Balance',d.open,[26,29,33]],['Total Credits',d.cr,[28,124,59]],['Total Debits',d.dr,[208,2,27]],['Closing Balance',d.close,navy]];
+  box.forEach((b,i)=>{const x=M+i*bw;doc.setDrawColor(223,227,234);doc.setFillColor(250,251,252);doc.rect(x,y,bw,16,'FD');
+    doc.setFont('helvetica','bold');doc.setFontSize(6.8);doc.setTextColor(...muted);doc.text(b[0].toUpperCase(),x+3,y+5.5);
+    doc.setFontSize(10.5);doc.setTextColor(...b[2]);doc.text(fmtN(b[1]),x+3,y+12);});
+  y+=22;
+  const body=[[{content:'Closing balance',colSpan:4,styles:{fontStyle:'bold',textColor:navy,fillColor:[233,239,248]}},{content:fmtN(d.close),styles:{fontStyle:'bold',textColor:navy,fillColor:[233,239,248],halign:'right'}}]];
+  d.rows.forEach(r=>body.push([pdfTxt(r.date.split('-').reverse().join('-')),pdfTxt(r.title)+(r.sub?'\n'+pdfTxt(r.sub):''),r.amt<0?fmtN(-r.amt):'',r.amt>0?fmtN(r.amt):'',fmtN(r.bal)]));
+  if(!d.rows.length)body.push([{content:'No transactions in this period',colSpan:5,styles:{halign:'center',textColor:muted}}]);
+  body.push([{content:'Balance brought forward',colSpan:4,styles:{fontStyle:'bold',textColor:navy,fillColor:[243,246,251]}},{content:fmtN(d.open),styles:{fontStyle:'bold',textColor:navy,fillColor:[243,246,251],halign:'right'}}]);
+  autoTable(doc,{startY:y,head:[['Date','Particulars','Debit','Credit','Balance']],body,margin:{left:M,right:M,bottom:18},
+    styles:{font:'helvetica',fontSize:8.6,cellPadding:2.4,lineColor:[234,237,242],lineWidth:{bottom:.2},textColor:[26,29,33],valign:'top'},
+    headStyles:{fillColor:navy,textColor:255,fontStyle:'bold',fontSize:8},alternateRowStyles:{fillColor:[250,251,253]},
+    columnStyles:{0:{cellWidth:22},2:{halign:'right',cellWidth:27,textColor:[208,2,27]},3:{halign:'right',cellWidth:27,textColor:[28,124,59]},4:{halign:'right',cellWidth:30,fontStyle:'bold'}},
+    didParseCell:h=>{if(h.section==='head'&&h.column.index>=2)h.cell.styles.halign='right';}});
+  const n=doc.getNumberOfPages();
+  for(let i=1;i<=n;i++){doc.setPage(i);doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(...muted);
+    doc.text('This is a system generated statement and does not require a signature.',M,290);doc.text('Page '+i+' of '+n,W-M,290,{align:'right'});}
+  return doc;
+}
+async function sharePdf(id){
+  const d=STMT[id];if(!d)return toast('Nothing to share');
+  if(!window.PDFLIB){toast('Preparing PDF…');try{await loadPdfLib();}catch(e){return toast(e.message);}if(!isNative)return toast('PDF ready. Tap Share PDF again');}
+  const doc=makePdf(d),name=('Sunnah-'+pdfTxt(d.name)+'-'+d.p1+'-to-'+d.p2+'.pdf').replace(/[^\w.-]+/g,'_');
+  if(isNative){
+    try{const P=Capacitor.Plugins,b64=doc.output('datauristring').split(',')[1];
+      const r=await P.Filesystem.writeFile({path:name,data:b64,directory:'CACHE'});
+      await P.Share.share({title:d.doc,text:d.name+' statement',files:[r.uri],dialogTitle:'Share statement'});
+    }catch(e){if(!/cancel/i.test(String(e&&e.message)))toast('Share failed: '+(e&&e.message||e));}
+    return;
+  }
+  const blob=doc.output('blob'),file=new File([blob],name,{type:'application/pdf'});
+  const download=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);};
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:d.doc});}catch(e){if(e&&e.name!=='AbortError')download();}
+  }else download();
 }
 
 /* ---------- home ---------- */
@@ -875,7 +942,7 @@ function renderSunnah(){
   $('sBalS').textContent=tk(ss.bal);$('sGot').textContent=tk(ss.got);$('sPaid').textContent=tk(ss.paid);$('sCross').textContent=tk(ss.cross);
   const rows=[];
   allEvents().forEach(e=>{const d=SUN_DELTA[e.k];if(!d)return;const r=evRow(e,true);rows.push({date:e.date,title:r.title,sub:r.sub,amt:evAmt(e)*d});});
-  $('cLedger').innerHTML=stmtHTML({doc:'Statement of Sunnah Balance',name:'Sunnah',meta:[['Party','Sunnah'],['Type','Payable balance']],rows,opening:0,from:$('cFrom').value,to:$('cTo').value});
+  $('cLedger').innerHTML=stmtHTML({doc:'Statement of Sunnah Balance',name:'Sunnah',meta:[['Party','Sunnah'],['Type','Payable balance']],rows,opening:0,from:$('cFrom').value,to:$('cTo').value},'cLedger');
 }
 
 /* ---------- profit (My Cross) ---------- */
@@ -892,7 +959,7 @@ function renderProfit(){
   const years=Object.keys(byY).sort().reverse();
   $('pfYearly').innerHTML=years.length?`<table class="pf-tbl"><thead><tr><th>Year</th><th>Entries</th><th class="n">Amount</th></tr></thead><tbody>${years.map(y=>`<tr><td>${y}</td><td class="muted">${byY[y].n}</td><td class="n">${fmtN(byY[y].a)}</td></tr>`).join('')}</tbody><tfoot><tr><td colspan="2">Total</td><td class="n">${fmtN(tot)}</td></tr></tfoot></table>`:'<div class="st-empty">No profit yet</div>';
   $('pfStmt').innerHTML=stmtHTML({doc:'Profit Statement',name:'My Cross',meta:[['Source','Sunnah'],['Type','Profit']],
-    rows:L.map(t=>({date:t.date,title:'My Cross',sub:esc(t.note),amt:t.amount})),opening:0,from:$('pFrom').value,to:$('pTo').value});
+    rows:L.map(t=>({date:t.date,title:'My Cross',sub:esc(t.note),amt:t.amount})),opening:0,from:$('pFrom').value,to:$('pTo').value},'pfStmt');
 }
 
 function renderHistory(){
@@ -940,7 +1007,7 @@ function renderStatement(){
     else if(e.k==='move'){const out=t.accId===a.id;bal+=out?-t.amount:t.amount;
       rows.push({date:e.date,amt:out?-t.amount:t.amount,bal,title:out?'Fund transfer to '+esc(accName(t.toAcc)):'Fund received from '+esc(accName(t.accId)),sub:esc(t.note)});}
   });
-  $('sLedger').innerHTML=stmtHTML({name:a.name,meta:[['Account No',a.number||'—'],['Bank',a.bank||'—']],rows,opening:s.open,since:a.created,from:$('sFrom').value,to:$('sTo').value});
+  $('sLedger').innerHTML=stmtHTML({name:a.name,meta:[['Account No',a.number||'—'],['Bank',a.bank||'—']],rows,opening:s.open,since:a.created,from:$('sFrom').value,to:$('sTo').value},'sLedger');
 }
 
 /* ---------- pending incentives ---------- */
@@ -1192,6 +1259,7 @@ fitMobile();window.addEventListener("resize",fitMobile);
 let lastNar=window.innerWidth<600;window.addEventListener('resize',()=>{const n=window.innerWidth<600;if(n!==lastNar){lastNar=n;renderSunnah();renderProfit();if(curAcc)renderStatement();}});
 load();render();initSync();if(db.pin&&db.pin.hash)lockApp();
 setTimeout(setupSuggest,0);
+setTimeout(()=>loadPdfLib().catch(()=>{}),2500);
 setTimeout(checkUpdate,1500);
 
 /* ---------- online sync (Firebase) ---------- */
