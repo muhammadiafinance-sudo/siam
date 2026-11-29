@@ -291,8 +291,10 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
 .seg button{flex:1;white-space:nowrap;border:0;background:transparent;padding:10px 6px;border-radius:8px;font-weight:600;font-size:14px;color:var(--muted);cursor:pointer}
 .seg button.on{background:#fff;color:var(--purple);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .tx-a.neu{color:var(--blue)}
-.share-pdf{flex:1 1 100%;padding:12px}
-@media(min-width:600px){.share-pdf{flex:0 0 auto}}
+.stmt-period{flex-wrap:nowrap}
+.stmt-period input{min-width:0!important}
+.st-dots{flex:none}.st-dots .dots{width:40px;height:42px}
+.st-dots .menu{top:46px;z-index:40}
 .st-tbl tr.st-top td{border-top:0;border-bottom:2px solid var(--navy)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
 .chips button{border:1px solid var(--line);background:#fff;color:var(--text);border-radius:18px;padding:7px 13px;font-size:13px;font-weight:600;cursor:pointer;transition:background .15s,color .15s,border-color .15s}
@@ -439,7 +441,13 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
       <div class="row stmt-period">
         <input type="date" id="cFrom" style="flex:1;min-width:130px">
         <input type="date" id="cTo" style="flex:1;min-width:130px">
-        <button class="btn btn-p share-pdf" onclick="sharePdf('cLedger')">Share PDF</button>
+        <div class="accmenu-wrap st-dots">
+          <button class="icon-btn dots" title="Statement options" onclick="toggleStMenu(event,'cStMenu')">⋮</button>
+          <div class="menu" id="cStMenu">
+            <button onclick="closeMenu();sharePdf('cLedger')">Share Statement</button>
+            <button onclick="closeMenu();downloadPdf('cLedger')">Download Statement</button>
+          </div>
+        </div>
       </div>
       <div id="cLedger"></div>
     </div></div></div>
@@ -456,7 +464,13 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
       <div class="row stmt-period">
         <input type="date" id="pFrom" style="flex:1;min-width:130px">
         <input type="date" id="pTo" style="flex:1;min-width:130px">
-        <button class="btn btn-p share-pdf" onclick="sharePdf('pfStmt')">Share PDF</button>
+        <div class="accmenu-wrap st-dots">
+          <button class="icon-btn dots" title="Statement options" onclick="toggleStMenu(event,'pStMenu')">⋮</button>
+          <div class="menu" id="pStMenu">
+            <button onclick="closeMenu();sharePdf('pfStmt')">Share Statement</button>
+            <button onclick="closeMenu();downloadPdf('pfStmt')">Download Statement</button>
+          </div>
+        </div>
       </div>
       <div id="pfStmt"></div>
     </div></div></div>
@@ -488,6 +502,8 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
         <button class="icon-btn dots" title="Account options" onclick="toggleAccMenu(event)">⋮</button>
         <div class="menu" id="accMenu">
           <button onclick="closeMenu();editAccount()">Edit Account</button>
+          <button onclick="closeMenu();sharePdf('sLedger')">Share Statement</button>
+          <button onclick="closeMenu();downloadPdf('sLedger')">Download Statement</button>
           <button class="printBtn" onclick="closeMenu();window.print()">Print Statement</button>
           <hr>
           <button id="delAccBtn" class="red" onclick="closeMenu();deleteAccount()">Delete Account</button>
@@ -519,7 +535,6 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
     <div class="row stmt-period">
       <input type="date" id="sFrom" style="flex:1;min-width:130px">
       <input type="date" id="sTo" style="flex:1;min-width:130px">
-      <button class="btn btn-p share-pdf" onclick="sharePdf('sLedger')">Share PDF</button>
     </div>
     <div id="sLedger"></div>
     </div></div>
@@ -819,10 +834,15 @@ function makePdf(d){
     doc.text('This is a system generated statement and does not require a signature.',M,290);doc.text('Page '+i+' of '+n,W-M,290,{align:'right'});}
   return doc;
 }
+// build the PDF for a statement; null if the PDF tool is still loading
+async function pdfFor(id){
+  const d=STMT[id];if(!d){toast('Nothing to export');return null;}
+  if(!window.PDFLIB){toast('Preparing PDF…');try{await loadPdfLib();}catch(e){toast(e.message);return null;}if(!isNative){toast('PDF ready. Tap again');return null;}}
+  return {d,doc:makePdf(d),name:('Sunnah-'+pdfTxt(d.name)+'-'+d.p1+'-to-'+d.p2+'.pdf').replace(/[^\w.-]+/g,'_')};
+}
+function blobDownload(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);}
 async function sharePdf(id){
-  const d=STMT[id];if(!d)return toast('Nothing to share');
-  if(!window.PDFLIB){toast('Preparing PDF…');try{await loadPdfLib();}catch(e){return toast(e.message);}if(!isNative)return toast('PDF ready. Tap Share PDF again');}
-  const doc=makePdf(d),name=('Sunnah-'+pdfTxt(d.name)+'-'+d.p1+'-to-'+d.p2+'.pdf').replace(/[^\w.-]+/g,'_');
+  const x=await pdfFor(id);if(!x)return;const {d,doc,name}=x;
   if(isNative){
     try{const P=Capacitor.Plugins,b64=doc.output('datauristring').split(',')[1];
       const r=await P.Filesystem.writeFile({path:name,data:b64,directory:'CACHE'});
@@ -831,10 +851,22 @@ async function sharePdf(id){
     return;
   }
   const blob=doc.output('blob'),file=new File([blob],name,{type:'application/pdf'});
-  const download=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);};
   if(navigator.canShare&&navigator.canShare({files:[file]})){
-    try{await navigator.share({files:[file],title:d.doc});}catch(e){if(e&&e.name!=='AbortError')download();}
-  }else download();
+    try{await navigator.share({files:[file],title:d.doc});}catch(e){if(e&&e.name!=='AbortError')blobDownload(blob,name);}
+  }else blobDownload(blob,name);
+}
+async function downloadPdf(id){
+  const x=await pdfFor(id);if(!x)return;const {doc,name}=x;
+  if(isNative){
+    const P=Capacitor.Plugins,b64=doc.output('datauristring').split(',')[1];
+    let r=null,saved=false;
+    try{r=await P.Filesystem.writeFile({path:'Sunnah/'+name,data:b64,directory:'DOCUMENTS',recursive:true});saved=true;}
+    catch(e){try{r=await P.Filesystem.writeFile({path:name,data:b64,directory:'CACHE'});}catch(e2){return toast('Download failed: '+(e2&&e2.message||e2));}}
+    toast(saved?'Saved to Documents/Sunnah':'Statement ready');
+    try{if(P.FileOpener)await P.FileOpener.open({filePath:r.uri,contentType:'application/pdf',openWithDefault:true});}catch(e){}
+    return;
+  }
+  blobDownload(doc.output('blob'),name);toast('Statement downloaded');
 }
 
 /* ---------- home ---------- */
@@ -1194,9 +1226,10 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){hideBal();
 function saveHideBal(){db.hideBal=$('hideBalInput').checked;shownBal.forEach(t=>clearTimeout(t));shownBal.clear();save();render();toast(db.hideBal?'Balances hidden until tapped':'Balances always shown');}
 
 /* ---------- menu, settings, backup ---------- */
-function toggleMenu(e){e.stopPropagation();$('accMenu').classList.remove('show');$('menu').classList.toggle('show');}
-function toggleAccMenu(e){e.stopPropagation();$('menu').classList.remove('show');$('accMenu').classList.toggle('show');}
-function closeMenu(){$('menu').classList.remove('show');$('accMenu').classList.remove('show');}
+function toggleMenu(e){e.stopPropagation();const o=$('menu').classList.contains('show');closeMenu();if(!o)$('menu').classList.add('show');}
+function toggleAccMenu(e){e.stopPropagation();const o=$('accMenu').classList.contains('show');closeMenu();if(!o)$('accMenu').classList.add('show');}
+function closeMenu(){document.querySelectorAll('.menu.show').forEach(m=>m.classList.remove('show'));}
+function toggleStMenu(e,id){e.stopPropagation();const m=$(id),open=m.classList.contains('show');closeMenu();if(!open)m.classList.add('show');}
 document.addEventListener('click',e=>{if(!e.target.closest('.menu'))closeMenu();});
 function openSettings(){closeMenu();$('rateInput').value=db.rate;$('hideBalInput').checked=db.hideBal!==false;renderSync();renderUpdate();$('setModal').classList.add('show');}
 function saveRate(){const r=parseFloat($('rateInput').value);if(isNaN(r)||r<0)return toast('Invalid rate');db.rate=r;db.setUpd=Date.now();save();render();toast('Rate saved');}
