@@ -404,6 +404,7 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
   <button data-tab="profit">Profit</button>
   <hr>
   <button class="sbtn" onclick="closeSide();openPending()">Pending Incentive <span class="sbadge" id="sbadge"></span></button>
+  <button class="sbtn" onclick="closeSide();openReport()">Monthly Report</button>
   <button class="sbtn" onclick="closeSide();openSettings()">Settings</button>
   <button class="sbtn printBtn" onclick="closeSide();window.print()">Print</button>
   <button class="sbtn installBtn" onclick="closeSide();installApp()" style="display:none">Install App</button>
@@ -651,6 +652,14 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
   </div>
 </div>
 
+<!-- Monthly report -->
+<div class="modal-bg" id="repModal"><div class="modal">
+  <h3><span>Monthly Report</span><button class="x" onclick="closeModal('repModal')">×</button></h3>
+  <div class="f"><label>Month</label><input type="month" id="repMonth"></div>
+  <div id="repInfo" class="sync-st muted"></div>
+  <div class="mbtns"><button class="btn btn-o" onclick="reportOut('download')">Download PDF</button><button class="btn btn-p" onclick="reportOut('share')">Share PDF</button></div>
+</div></div>
+
 <div class="toast" id="toast"></div>
 
 <script src="firebase-config.js"></script>
@@ -816,7 +825,7 @@ function loadPdfLib(){
   return pdfLoading||(pdfLoading=new Promise((ok,no)=>{const sc=document.createElement('script');sc.src='vendor/pdf.js';sc.onload=ok;sc.onerror=()=>{pdfLoading=null;no(new Error('PDF tool could not load'));};document.head.appendChild(sc);}));
 }
 // standard PDF fonts only cover Latin text: turn symbols into plain equivalents
-const pdfTxt=h=>{const t=document.createElement('div');t.innerHTML=String(h==null?'':h);return t.textContent.replace(/৳\s?/g,'Tk ').replace(/[−–—]/g,'-').replace(/[^\x20-\x7E\xA0-\xFF\n]/g,'?');};
+const pdfTxt=h=>{const t=document.createElement('div');t.innerHTML=String(h==null?'':h);return t.textContent.replace(/৳\s?/g,'Tk ').replace(/[−–—]/g,'-').replace(/[→⇄]/g,'->').replace(/[^\x20-\x7E\xA0-\xFF\n]/g,'?');};
 function makePdf(d){
   const {jsPDF,autoTable}=window.PDFLIB,doc=new jsPDF({unit:'mm',format:'a4'}),W=210,M=14,navy=[11,61,117],muted=[110,115,120];
   doc.setFillColor(...navy);doc.rect(0,0,W,24,'F');
@@ -879,6 +888,102 @@ async function downloadPdf(id){
     return;
   }
   blobDownload(doc.output('blob'),name);toast('Statement downloaded');
+}
+
+// send a finished PDF to the share sheet or save it (Android app, Chrome, iPhone Safari / home-screen app)
+async function pdfExport(doc,name,title,mode){
+  if(isNative){
+    const P=Capacitor.Plugins,b64=doc.output('datauristring').split(',')[1];
+    if(mode==='share'){
+      try{const r=await P.Filesystem.writeFile({path:name,data:b64,directory:'CACHE'});
+        await P.Share.share({title,text:title,files:[r.uri],dialogTitle:'Share'});}
+      catch(e){if(!/cancel/i.test(String(e&&e.message)))toast('Share failed: '+(e&&e.message||e));}
+      return;
+    }
+    let r=null,saved=false;
+    try{r=await P.Filesystem.writeFile({path:'Sunnah/'+name,data:b64,directory:'DOCUMENTS',recursive:true});saved=true;}
+    catch(e){try{r=await P.Filesystem.writeFile({path:name,data:b64,directory:'CACHE'});}catch(e2){return toast('Download failed: '+(e2&&e2.message||e2));}}
+    toast(saved?'Saved to Documents/Sunnah':'Report ready');
+    try{if(P.FileOpener)await P.FileOpener.open({filePath:r.uri,contentType:'application/pdf',openWithDefault:true});}catch(e){}
+    return;
+  }
+  const blob=doc.output('blob');
+  if(mode==='share'){const file=new File([blob],name,{type:'application/pdf'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title});}catch(e){if(e&&e.name!=='AbortError')blobDownload(blob,name);}return;}}
+  blobDownload(blob,name);toast('Report downloaded');
+}
+
+/* ---------- monthly report ---------- */
+const ymName=ym=>MON[+ym.slice(5)-1]+' '+ym.slice(0,4);
+const monthEnd=ym=>{const [y,m]=ym.split('-').map(Number);return ym+'-'+String(new Date(y,m,0).getDate()).padStart(2,'0');};
+function openReport(){closeMenu();const d=new Date();$('repMonth').value=today().slice(0,7);repInfo();$('repModal').classList.add('show');}
+function repInfo(){const ym=$('repMonth').value;if(!ym)return;const n=allEvents().filter(e=>e.date.slice(0,7)===ym).length;
+  $('repInfo').textContent=ymName(ym)+' · '+n+' entr'+(n===1?'y':'ies');}
+function makeReport(ym){
+  const {jsPDF,autoTable}=window.PDFLIB,doc=new jsPDF({unit:'mm',format:'a4'}),W=210,M=14,navy=[11,61,117],muted=[110,115,120],green=[28,124,59],red=[208,2,27];
+  const from=ym+'-01',to=monthEnd(ym),inM=e=>e.date>=from&&e.date<=to;
+  // per-account month figures
+  const accs=db.accounts.map(a=>{const d=stmtData({name:a.name,meta:[],rows:accountRows(a),opening:+a.opening||0,from,to});return {a,d};});
+  const sun=stmtData({doc:'Sunnah',name:'Sunnah',meta:[],rows:sunnahRows(),opening:0,from,to});
+  const T={credit:0,inc:0,receive:0,withdraw:0,move:0,cash:0,bank:0,mobile:0,cross:0,cashin:0};
+  const all=allEvents().filter(inM);
+  all.forEach(e=>{const a=evAmt(e),t=e.t;
+    if(e.k==='pay'){T[t.method==='cross'?'cross':t.method==='mobile'?'mobile':t.method==='cash'?'cash':'bank']+=a;}
+    else if(e.k==='transfer')T.bank+=a;else if(T[e.k]!=null)T[e.k]+=a;});
+  const accTotal=accs.reduce((x,o)=>x+o.d.close,0),paid=T.cash+T.bank+T.mobile;
+  // header
+  doc.setFillColor(...navy);doc.rect(0,0,W,26,'F');doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(17);doc.text('SUNNAH',M,15);
+  doc.setFontSize(10.5);doc.text('MONTHLY REPORT',W-M,11,{align:'right'});doc.setFont('helvetica','normal');doc.setFontSize(8.5);
+  doc.text(ymName(ym)+'  |  Generated '+pdfTxt(fmtD(today())),W-M,17.5,{align:'right'});
+  doc.setTextColor(...navy);doc.setFont('helvetica','bold');doc.setFontSize(15);doc.text(ymName(ym),M,37);
+  doc.setFont('helvetica','normal');doc.setFontSize(8.5);doc.setTextColor(...muted);doc.text('Period '+pdfTxt(fmtD(from))+' - '+pdfTxt(fmtD(to))+'   |   Currency BDT   |   '+all.length+' entries',M,43);
+  // summary boxes
+  let y=49;const bw=(W-2*M)/4;
+  [['Balance in Accounts',accTotal,navy],['Sunnah Balance',sun.close,[91,60,196]],['Paid to Sunnah',paid,red],['My Cross',T.cross,green]].forEach((b,i)=>{const x=M+i*bw;
+    doc.setDrawColor(223,227,234);doc.setFillColor(250,251,252);doc.rect(x,y,bw,17,'FD');doc.setFont('helvetica','bold');doc.setFontSize(6.6);doc.setTextColor(...muted);
+    doc.text(b[0].toUpperCase(),x+3,y+5.5);doc.setFontSize(10.5);doc.setTextColor(...b[2]);doc.text(fmtN(b[1]),x+3,y+12.5);});
+  doc.setFontSize(7);doc.setTextColor(...muted);doc.setFont('helvetica','normal');doc.text('Balances are as on '+pdfTxt(fmtD(to))+'. Paid and My Cross are this month.',M,y+21.5);
+  const sec=(t,yy)=>{doc.setFont('helvetica','bold');doc.setFontSize(10.5);doc.setTextColor(...navy);doc.text(t,M,yy);};
+  const base={margin:{left:M,right:M,bottom:18},styles:{font:'helvetica',fontSize:8.4,cellPadding:2.2,lineColor:[234,237,242],lineWidth:{bottom:.2},textColor:[26,29,33]},
+    headStyles:{fillColor:navy,textColor:255,fontStyle:'bold',fontSize:7.8},alternateRowStyles:{fillColor:[250,251,253]}};
+  const rightFrom=n=>({didParseCell:h=>{if(h.column.index>=n)h.cell.styles.halign='right';}});
+  // month totals
+  y+=30;sec('Month totals',y);
+  autoTable(doc,Object.assign({},base,rightFrom(1),{startY:y+3,tableWidth:110,head:[['Item','Amount']],body:[
+    ['Remittance In',fmtN(T.credit)],['Incentive Received',fmtN(T.inc)],['Fund Receive',fmtN(T.receive)],['Cash Withdrawal',fmtN(T.withdraw)],['Account to Account',fmtN(T.move)],
+    ['Paid to Sunnah - Cash',fmtN(T.cash)],['Paid to Sunnah - Bank',fmtN(T.bank)],['Paid to Sunnah - Mobile Banking',fmtN(T.mobile)],
+    [{content:'Paid to Sunnah - Total',styles:{fontStyle:'bold'}},{content:fmtN(paid),styles:{fontStyle:'bold'}}],['My Cross',fmtN(T.cross)],['Added to Sunnah',fmtN(T.cashin)]]}));
+  // accounts
+  y=doc.lastAutoTable.finalY+9;sec('Accounts',y);
+  const ab=accs.map(o=>[pdfTxt(o.a.name)+(o.a.bank?'\n'+pdfTxt(o.a.bank):''),pdfTxt(o.a.number||''),fmtN(o.d.open),fmtN(o.d.cr),fmtN(o.d.dr),fmtN(o.d.close)]);
+  const st=accs.reduce((x,o)=>(x[0]+=o.d.open,x[1]+=o.d.cr,x[2]+=o.d.dr,x[3]+=o.d.close,x),[0,0,0,0]);
+  ab.push([{content:'Total',colSpan:2,styles:{fontStyle:'bold',fillColor:[233,239,248],textColor:navy}}].concat(st.map(v=>({content:fmtN(v),styles:{fontStyle:'bold',fillColor:[233,239,248],textColor:navy}}))));
+  autoTable(doc,Object.assign({},base,rightFrom(2),{startY:y+3,head:[['Account','A/C No','Opening','Credits','Debits','Closing']],body:ab.length>1?ab:[[{content:'No accounts',colSpan:6}]],
+    columnStyles:{3:{textColor:green},4:{textColor:red},5:{fontStyle:'bold'}}}));
+  // sunnah statement
+  y=doc.lastAutoTable.finalY+9;if(y>255){doc.addPage();y=18;}sec('Sunnah statement',y);
+  const sb=[[{content:'Closing balance',colSpan:4,styles:{fontStyle:'bold',textColor:navy,fillColor:[233,239,248]}},{content:fmtN(sun.close),styles:{fontStyle:'bold',textColor:navy,fillColor:[233,239,248]}}]];
+  sun.rows.forEach(r=>sb.push([r.date.split('-').reverse().join('-'),pdfTxt(r.title)+(r.sub?'\n'+pdfTxt(r.sub):''),r.amt<0?fmtN(-r.amt):'',r.amt>0?fmtN(r.amt):'',fmtN(r.bal)]));
+  if(!sun.rows.length)sb.push([{content:'No Sunnah entries this month',colSpan:5,styles:{halign:'center',textColor:muted}}]);
+  sb.push([{content:'Balance brought forward',colSpan:4,styles:{fontStyle:'bold',textColor:navy,fillColor:[243,246,251]}},{content:fmtN(sun.open),styles:{fontStyle:'bold',textColor:navy,fillColor:[243,246,251]}}]);
+  autoTable(doc,Object.assign({},base,rightFrom(2),{startY:y+3,head:[['Date','Particulars','Debit','Credit','Balance']],body:sb,
+    columnStyles:{0:{cellWidth:22},2:{cellWidth:27,textColor:red},3:{cellWidth:27,textColor:green},4:{cellWidth:30,fontStyle:'bold'}}}));
+  // all entries
+  y=doc.lastAutoTable.finalY+9;if(y>255){doc.addPage();y=18;}sec('All entries',y);
+  const KIND={credit:'Remittance In',inc:'Incentive',receive:'Fund Receive',withdraw:'Cash Withdrawal',move:'Account to Account',transfer:'Paid to Sunnah',pay:'Paid to Sunnah',cashin:'Added to Sunnah'};
+  const eb=all.slice().reverse().map(e=>{const r=evRow(e,true),t=e.t;
+    return [e.date.split('-').reverse().join('-'),isCross(t)?'My Cross':KIND[e.k]||e.k,pdfTxt(r.title)+(r.sub?'\n'+pdfTxt(r.sub):''),fmtN(evAmt(e))];});
+  autoTable(doc,Object.assign({},base,rightFrom(3),{startY:y+3,head:[['Date','Type','Details','Amount']],body:eb.length?eb:[[{content:'No entries this month',colSpan:4,styles:{halign:'center',textColor:muted}}]],
+    columnStyles:{0:{cellWidth:22},1:{cellWidth:34},3:{cellWidth:30,fontStyle:'bold'}}}));
+  const n=doc.getNumberOfPages();
+  for(let i=1;i<=n;i++){doc.setPage(i);doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(...muted);
+    doc.text('Sunnah monthly report - '+ymName(ym)+'. System generated, no signature required.',M,290);doc.text('Page '+i+' of '+n,W-M,290,{align:'right'});}
+  return doc;
+}
+async function reportOut(mode){
+  const ym=$('repMonth').value;if(!ym)return toast('Select a month');
+  if(!window.PDFLIB){toast('Preparing PDF…');try{await loadPdfLib();}catch(e){return toast(e.message);}if(!isNative)return toast('PDF ready. Tap again');}
+  await pdfExport(makeReport(ym),'Sunnah-Monthly-Report-'+ym+'.pdf','Sunnah Monthly Report '+ymName(ym),mode);
 }
 
 /* ---------- home ---------- */
@@ -985,11 +1090,11 @@ function evRow(e,withAcc){
     case 'cashin':return {amt:a,title:'Added to Sunnah',sub:esc(t.note)};
   }
 }
+function sunnahRows(){const rows=[];allEvents().forEach(e=>{const d=SUN_DELTA[e.k];if(!d)return;const r=evRow(e,true);rows.push({date:e.date,title:r.title,sub:r.sub,amt:evAmt(e)*d});});return rows;}
 function renderSunnah(){
   const ss=sunStats();
   $('sBalS').textContent=tk(ss.bal);$('sGot').textContent=tk(ss.got);$('sPaid').textContent=tk(ss.paid);$('sCross').textContent=tk(ss.cross);
-  const rows=[];
-  allEvents().forEach(e=>{const d=SUN_DELTA[e.k];if(!d)return;const r=evRow(e,true);rows.push({date:e.date,title:r.title,sub:r.sub,amt:evAmt(e)*d});});
+  const rows=sunnahRows();
   $('cLedger').innerHTML=stmtHTML({doc:'Statement of Sunnah Balance',name:'Sunnah',meta:[['Party','Sunnah'],['Type','Payable balance']],rows,opening:0,from:$('cFrom').value,to:$('cTo').value},'cLedger');
 }
 
@@ -1027,6 +1132,24 @@ function renderHistory(){
 /* ---------- account statement ---------- */
 function openAccount(id){curAcc=id;$('sFrom').value='';$('sTo').value='';$('home').style.display='none';$('statement').style.display='block';renderStatement();window.scrollTo(0,0);}
 function goHome(){closeMenu();curAcc=null;$('statement').style.display='none';$('home').style.display='block';render();}
+// account entries for statements and reports (oldest first)
+function accountRows(a){
+  const s={open:+a.opening||0};
+  let bal=s.open;const rows=[];
+  allEvents().filter(e=>e.t.accId===a.id||e.t.toAcc===a.id).forEach(e=>{
+    const t=e.t;
+    if(e.k==='credit'){bal+=t.amount;rows.push({date:e.date,amt:t.amount,bal,title:'Remittance received',
+      sub:subJoin(t.party?'From '+esc(t.party):'',t.incStatus==='pending'?'<span class="gold">Incentive pending</span>':'',esc(t.note))});}
+    else if(e.k==='inc'){const v=incOf(t);bal+=v;rows.push({date:e.date,amt:v,bal,title:'Incentive received '+(t.rate!=null?t.rate:db.rate)+'%',
+      sub:'On remittance of '+tk(t.amount)});}
+    else if(e.k==='receive'){bal+=t.amount;rows.push({date:e.date,amt:t.amount,bal,title:'Fund received',sub:esc(t.note)});}
+    else if(e.k==='withdraw'){bal-=t.amount;rows.push({date:e.date,amt:-t.amount,bal,title:'Cash withdrawal',sub:esc(t.note)});}
+    else if(e.k==='transfer'){bal-=t.amount;rows.push({date:e.date,amt:-t.amount,bal,title:'Fund transfer to Sunnah',sub:esc(t.note)});}
+    else if(e.k==='move'){const out=t.accId===a.id;bal+=out?-t.amount:t.amount;
+      rows.push({date:e.date,amt:out?-t.amount:t.amount,bal,title:out?'Fund transfer to '+esc(accName(t.toAcc)):'Fund received from '+esc(accName(t.accId)),sub:esc(t.note)});}
+  });
+  return rows;
+}
 function renderStatement(){
   const a=accOf(curAcc);if(!a)return goHome();
   const s=accStats(a.id);
@@ -1042,19 +1165,7 @@ function renderStatement(){
       <div class="tx-s">For remittance ${tk(t.amount)} on ${fmtD(t.date)}${t.party?' · From '+esc(t.party):''}</div></div>
       <div class="tx-r"><div class="tx-a gold">${tk(incOf(t))}</div><button class="btn btn-g btn-sm" style="margin-top:6px" onclick="openReceive('${t.id}')">Received</button></div></div>`).join('')+'</div>':'';
   // posted ledger
-  let bal=s.open;const rows=[];
-  allEvents().filter(e=>e.t.accId===a.id||e.t.toAcc===a.id).forEach(e=>{
-    const t=e.t;
-    if(e.k==='credit'){bal+=t.amount;rows.push({date:e.date,amt:t.amount,bal,title:'Remittance received',
-      sub:subJoin(t.party?'From '+esc(t.party):'',t.incStatus==='pending'?'<span class="gold">Incentive pending</span>':'',esc(t.note))});}
-    else if(e.k==='inc'){const v=incOf(t);bal+=v;rows.push({date:e.date,amt:v,bal,title:'Incentive received '+(t.rate!=null?t.rate:db.rate)+'%',
-      sub:'On remittance of '+tk(t.amount)});}
-    else if(e.k==='receive'){bal+=t.amount;rows.push({date:e.date,amt:t.amount,bal,title:'Fund received',sub:esc(t.note)});}
-    else if(e.k==='withdraw'){bal-=t.amount;rows.push({date:e.date,amt:-t.amount,bal,title:'Cash withdrawal',sub:esc(t.note)});}
-    else if(e.k==='transfer'){bal-=t.amount;rows.push({date:e.date,amt:-t.amount,bal,title:'Fund transfer to Sunnah',sub:esc(t.note)});}
-    else if(e.k==='move'){const out=t.accId===a.id;bal+=out?-t.amount:t.amount;
-      rows.push({date:e.date,amt:out?-t.amount:t.amount,bal,title:out?'Fund transfer to '+esc(accName(t.toAcc)):'Fund received from '+esc(accName(t.accId)),sub:esc(t.note)});}
-  });
+  const rows=accountRows(a);
   $('sLedger').innerHTML=stmtHTML({name:a.name,meta:[['Account No',a.number||'—'],['Bank',a.bank||'—']],rows,opening:s.open,since:a.created,from:$('sFrom').value,to:$('sTo').value},'sLedger');
 }
 
@@ -1303,6 +1414,7 @@ $('hTypes').addEventListener('click',e=>{const b=e.target.closest('button');if(!
 paintChips();
 ['cFrom','cTo'].forEach(id=>$(id).onchange=renderSunnah);
 ['sFrom','sTo'].forEach(id=>$(id).onchange=renderStatement);
+$('repMonth').onchange=repInfo;
 ['pFrom','pTo'].forEach(id=>$(id).onchange=renderProfit);
 
 /* scale up on phones so the app looks like a normal-size mobile app */
