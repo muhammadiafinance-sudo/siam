@@ -655,7 +655,9 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
 <!-- Monthly report -->
 <div class="modal-bg" id="repModal"><div class="modal">
   <h3><span>Monthly Report</span><button class="x" onclick="closeModal('repModal')">×</button></h3>
-  <div class="f"><label>Month</label><input type="month" id="repMonth"></div>
+  <div class="f"><label>Report</label>
+    <div class="seg" id="repKind"><button type="button" data-k="month" class="on" onclick="repKind('month')">Monthly</button><button type="button" data-k="all" onclick="repKind('all')">All data (full history)</button></div></div>
+  <div class="f" id="repMonthWrap"><label>Month</label><input type="month" id="repMonth"></div>
   <div id="repInfo" class="sync-st muted"></div>
   <div class="mbtns"><button class="btn btn-o" onclick="reportOut('download')">Download PDF</button><button class="btn btn-p" onclick="reportOut('share')">Share PDF</button></div>
 </div></div>
@@ -916,74 +918,145 @@ async function pdfExport(doc,name,title,mode){
 /* ---------- monthly report ---------- */
 const ymName=ym=>MON[+ym.slice(5)-1]+' '+ym.slice(0,4);
 const monthEnd=ym=>{const [y,m]=ym.split('-').map(Number);return ym+'-'+String(new Date(y,m,0).getDate()).padStart(2,'0');};
-function openReport(){closeMenu();const d=new Date();$('repMonth').value=today().slice(0,7);repInfo();$('repModal').classList.add('show');}
-function repInfo(){const ym=$('repMonth').value;if(!ym)return;const n=allEvents().filter(e=>e.date.slice(0,7)===ym).length;
-  $('repInfo').textContent=ymName(ym)+' · '+n+' entr'+(n===1?'y':'ies');}
-function makeReport(ym){
-  const {jsPDF,autoTable}=window.PDFLIB,doc=new jsPDF({unit:'mm',format:'a4'}),W=210,M=14,navy=[11,61,117],muted=[110,115,120],green=[28,124,59],red=[208,2,27];
-  const from=ym+'-01',to=monthEnd(ym),inM=e=>e.date>=from&&e.date<=to;
-  // per-account month figures
-  const accs=db.accounts.map(a=>{const d=stmtData({name:a.name,meta:[],rows:accountRows(a),opening:+a.opening||0,from,to});return {a,d};});
-  const sun=stmtData({doc:'Sunnah',name:'Sunnah',meta:[],rows:sunnahRows(),opening:0,from,to});
-  const T={credit:0,inc:0,receive:0,withdraw:0,move:0,cash:0,bank:0,mobile:0,cross:0,cashin:0};
-  const all=allEvents().filter(inM);
-  all.forEach(e=>{const a=evAmt(e),t=e.t;
-    if(e.k==='pay'){T[t.method==='cross'?'cross':t.method==='mobile'?'mobile':t.method==='cash'?'cash':'bank']+=a;}
-    else if(e.k==='transfer')T.bank+=a;else if(T[e.k]!=null)T[e.k]+=a;});
-  const accTotal=accs.reduce((x,o)=>x+o.d.close,0),paid=T.cash+T.bank+T.mobile;
-  // header
-  doc.setFillColor(...navy);doc.rect(0,0,W,26,'F');doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(17);doc.text('SUNNAH',M,15);
-  doc.setFontSize(10.5);doc.text('MONTHLY REPORT',W-M,11,{align:'right'});doc.setFont('helvetica','normal');doc.setFontSize(8.5);
-  doc.text(ymName(ym)+'  |  Generated '+pdfTxt(fmtD(today())),W-M,17.5,{align:'right'});
-  doc.setTextColor(...navy);doc.setFont('helvetica','bold');doc.setFontSize(15);doc.text(ymName(ym),M,37);
-  doc.setFont('helvetica','normal');doc.setFontSize(8.5);doc.setTextColor(...muted);doc.text('Period '+pdfTxt(fmtD(from))+' - '+pdfTxt(fmtD(to))+'   |   Currency BDT   |   '+all.length+' entries',M,43);
-  // summary boxes
-  let y=49;const bw=(W-2*M)/4;
-  [['Balance in Accounts',accTotal,navy],['Sunnah Balance',sun.close,[91,60,196]],['Paid to Sunnah',paid,red],['My Cross',T.cross,green]].forEach((b,i)=>{const x=M+i*bw;
-    doc.setDrawColor(223,227,234);doc.setFillColor(250,251,252);doc.rect(x,y,bw,17,'FD');doc.setFont('helvetica','bold');doc.setFontSize(6.6);doc.setTextColor(...muted);
-    doc.text(b[0].toUpperCase(),x+3,y+5.5);doc.setFontSize(10.5);doc.setTextColor(...b[2]);doc.text(fmtN(b[1]),x+3,y+12.5);});
-  doc.setFontSize(7);doc.setTextColor(...muted);doc.setFont('helvetica','normal');doc.text('Balances are as on '+pdfTxt(fmtD(to))+'. Paid and My Cross are this month.',M,y+21.5);
-  const sec=(t,yy)=>{doc.setFont('helvetica','bold');doc.setFontSize(10.5);doc.setTextColor(...navy);doc.text(t,M,yy);};
-  const base={margin:{left:M,right:M,bottom:18},styles:{font:'helvetica',fontSize:8.4,cellPadding:2.2,lineColor:[234,237,242],lineWidth:{bottom:.2},textColor:[26,29,33]},
-    headStyles:{fillColor:navy,textColor:255,fontStyle:'bold',fontSize:7.8},alternateRowStyles:{fillColor:[250,251,253]}};
-  const rightFrom=n=>({didParseCell:h=>{if(h.column.index>=n)h.cell.styles.halign='right';}});
-  // month totals
-  y+=30;sec('Month totals',y);
-  autoTable(doc,Object.assign({},base,rightFrom(1),{startY:y+3,tableWidth:110,head:[['Item','Amount']],body:[
-    ['Remittance In',fmtN(T.credit)],['Incentive Received',fmtN(T.inc)],['Fund Receive',fmtN(T.receive)],['Cash Withdrawal',fmtN(T.withdraw)],['Account to Account',fmtN(T.move)],
-    ['Paid to Sunnah - Cash',fmtN(T.cash)],['Paid to Sunnah - Bank',fmtN(T.bank)],['Paid to Sunnah - Mobile Banking',fmtN(T.mobile)],
-    [{content:'Paid to Sunnah - Total',styles:{fontStyle:'bold'}},{content:fmtN(paid),styles:{fontStyle:'bold'}}],['My Cross',fmtN(T.cross)],['Added to Sunnah',fmtN(T.cashin)]]}));
-  // accounts
-  y=doc.lastAutoTable.finalY+9;sec('Accounts',y);
-  const ab=accs.map(o=>[pdfTxt(o.a.name)+(o.a.bank?'\n'+pdfTxt(o.a.bank):''),pdfTxt(o.a.number||''),fmtN(o.d.open),fmtN(o.d.cr),fmtN(o.d.dr),fmtN(o.d.close)]);
+let repMode='month';
+function repKind(k){repMode=k;document.querySelectorAll('#repKind button').forEach(b=>b.classList.toggle('on',b.dataset.k===k));$('repMonthWrap').style.display=k==='month'?'block':'none';repInfo();}
+function openReport(){closeMenu();$('repMonth').value=today().slice(0,7);repKind('month');$('repModal').classList.add('show');}
+function repRange(){
+  if(repMode==='all'){const ds=db.txns.map(t=>t.date).concat(db.accounts.map(a=>a.created).filter(Boolean)).sort();return {from:ds[0]||today(),to:today(),label:'Full History',file:'Full-History-'+today()};}
+  const ym=$('repMonth').value;return ym?{from:ym+'-01',to:monthEnd(ym),label:ymName(ym),file:ym,ym}:null;
+}
+function repInfo(){const r=repRange();if(!r)return;const n=allEvents().filter(e=>e.date>=r.from&&e.date<=r.to).length;
+  $('repInfo').textContent=r.label+' · '+fmtD(r.from)+' – '+fmtD(r.to)+' · '+n+' entr'+(n===1?'y':'ies');}
+const dmy=d=>d?d.split('-').reverse().join('-'):'';
+// full plain-text description of an entry, so it can be re-entered exactly from the report
+function entryDetail(e){
+  const t=e.t,p=t.payTo||{},parts=[];
+  if(e.k==='credit'){parts.push('Account: '+accName(t.accId),'Incentive rate: '+(t.rate!=null?t.rate:db.rate)+'%','Incentive: '+fmtN(incOf(t)),
+    t.incStatus==='pending'?'Incentive status: PENDING':'Incentive received: '+dmy(t.incDate||t.date));if(t.party)parts.push('From: '+t.party);}
+  else if(e.k==='inc')parts.push('Account: '+accName(t.accId),'For remittance of '+fmtN(t.amount)+' dated '+dmy(t.date));
+  else if(e.k==='receive'||e.k==='withdraw')parts.push('Account: '+accName(t.accId));
+  else if(e.k==='move')parts.push('From: '+accName(t.accId),'To: '+accName(t.toAcc));
+  else if(e.k==='transfer')parts.push('Method: Fund transfer','From account: '+accName(t.accId));
+  else if(e.k==='pay'){
+    if(t.method==='bank')parts.push('Method: Bank','Holder: '+(p.holder||''),'A/C: '+(p.acc||''),'Bank: '+(p.bank||''));
+    else if(t.method==='mobile')parts.push('Method: Mobile Banking','Operator: '+(p.op||''),'Number: '+(p.acc||''));
+    else if(t.method==='cross')parts.push('Method: My Cross');
+    else parts.push('Method: Cash');}
+  if(t.note)parts.push((t.method==='bank'?'Narration: ':'Note: ')+t.note);
+  return pdfTxt(parts.join('\n'));
+}
+const KIND={credit:'Remittance In',inc:'Incentive',receive:'Fund Receive',withdraw:'Cash Withdrawal',move:'Account Transfer',transfer:'Paid to Sunnah',pay:'Paid to Sunnah',cashin:'Added to Sunnah'};
+const kindOf=e=>isCross(e.t)?'My Cross':KIND[e.k]||e.k;
+function makeReport(R){
+  const {jsPDF,autoTable}=window.PDFLIB,doc=new jsPDF({unit:'mm',format:'a4'});
+  const W=210,H=297,M=15,CW=W-2*M,NAVY=[11,47,92],INK=[33,37,41],MUT=[108,117,125],LINE=[222,226,230],SOFT=[246,248,251],GREEN=[25,120,62],RED=[190,30,45],GOLD=[176,128,20];
+  const {from,to}=R,inR=e=>e.date>=from&&e.date<=to,isAll=!R.ym;
+  const all=allEvents().filter(inR);
+  const accs=db.accounts.map(a=>({a,d:stmtData({name:a.name,meta:[],rows:accountRows(a),opening:+a.opening||0,from,to})}));
+  const sun=stmtData({name:'Sunnah',meta:[],rows:sunnahRows(),opening:0,from,to});
+  const T={credit:0,inc:0,receive:0,cashin:0,withdraw:0,move:0,cash:0,bank:0,mobile:0,cross:0},C={};
+  all.forEach(e=>{const a=evAmt(e),t=e.t;let k=e.k;if(k==='pay')k=t.method==='cross'?'cross':t.method==='mobile'?'mobile':t.method==='cash'?'cash':'bank';else if(k==='transfer')k='bank';
+    if(T[k]!=null){T[k]+=a;C[k]=(C[k]||0)+1;}});
+  const paid=T.cash+T.bank+T.mobile,accClose=accs.reduce((x,o)=>x+o.d.close,0),accOpen=accs.reduce((x,o)=>x+o.d.open,0);
+  const pend=db.txns.filter(t=>t.type==='credit'&&t.date<=to&&(t.incStatus==='pending'||(t.incDate&&t.incDate>to)));
+  const fp=sha256(JSON.stringify(all.map(e=>[e.t.id,e.k,e.date,evAmt(e)]))).toUpperCase(),RID='SR-'+(R.ym||'ALL').replace('-','')+'-'+fp.slice(0,8);
+  const now=new Date(),stamp=fmtD(today())+' '+String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+  const txt=(s,x,y,o)=>doc.text(String(s),x,y,o||{});
+  const font=(st,sz,c)=>{doc.setFont('helvetica',st);doc.setFontSize(sz);doc.setTextColor(...(c||INK));};
+  let sec=0,y=0;
+  const need=h=>{if(y+h>H-22){doc.addPage();y=24;}};
+  const heading=(t,sub)=>{need(22);sec++;font('bold',11.5,NAVY);txt(sec+'.  '+t,M,y);if(sub){font('normal',8,MUT);txt(sub,W-M,y,{align:'right'});}
+    doc.setDrawColor(...NAVY);doc.setLineWidth(.5);doc.line(M,y+2,W-M,y+2);y+=7;};
+  const TB=(o)=>{autoTable(doc,Object.assign({startY:y,margin:{left:M,right:M,top:24,bottom:20},theme:'plain',rowPageBreak:'avoid',
+      styles:{font:'helvetica',fontSize:8.2,cellPadding:{top:2.1,bottom:2.1,left:2.2,right:2.2},textColor:INK,lineColor:LINE,lineWidth:{bottom:.15},valign:'top'},
+      headStyles:{fillColor:[235,240,247],textColor:NAVY,fontStyle:'bold',fontSize:7.4,lineWidth:{bottom:.5},lineColor:NAVY},
+      alternateRowStyles:{fillColor:[251,252,254]}},o));y=doc.lastAutoTable.finalY+9;};
+  const num=(i)=>({didParseCell:h=>{if(i.includes(h.column.index))h.cell.styles.halign='right';}});
+  const totRow=(cells)=>cells.map(c=>(typeof c==='object'?c:{content:c,styles:{fontStyle:'bold',textColor:NAVY,fillColor:[235,240,247]}}));
+
+  // ---- title block
+  y=36;font('bold',20,NAVY);txt(isAll?'Complete Records Report':'Monthly Account Report',M,y);
+  y+=7;font('normal',10,MUT);txt((isAll?'All records':'Reporting period')+':  '+pdfTxt(fmtD(from))+'  to  '+pdfTxt(fmtD(to)),M,y);
+  y+=8;const info=[['Report ID',RID],['Prepared for',fbUser&&fbUser.email?pdfTxt(fbUser.email):'Sunnah account holder'],['Generated',pdfTxt(stamp)],['Currency','BDT (Bangladeshi Taka)'],
+    ['Entries in period',String(all.length)],['Accounts',String(db.accounts.length)]];
+  doc.setFillColor(...SOFT);doc.setDrawColor(...LINE);doc.roundedRect(M,y,CW,24,1.5,1.5,'FD');
+  info.forEach((r,i)=>{const cx=M+5+(i%3)*(CW/3),cy=y+7+Math.floor(i/3)*10;font('bold',6.6,MUT);txt(r[0].toUpperCase(),cx,cy);font('normal',9,INK);txt(r[1],cx,cy+4.2);});
+  y+=32;
+  // ---- key figures
+  const kf=[['Total balance in accounts',accClose,NAVY,'as on '+fmtD(to)],['Sunnah balance (payable)',sun.close,[80,52,170],'as on '+fmtD(to)],
+    ['Paid to Sunnah',paid,RED,(C.cash||0)+(C.bank||0)+(C.mobile||0)+' payment(s) in period'],['My Cross (profit)',T.cross,GREEN,(C.cross||0)+' entr(ies) in period']];
+  const kw=(CW-6)/4;kf.forEach((k,i)=>{const x=M+i*(kw+2);doc.setFillColor(255,255,255);doc.setDrawColor(...LINE);doc.roundedRect(x,y,kw,22,1.5,1.5,'FD');
+    doc.setFillColor(...k[2]);doc.rect(x,y,1.2,22,'F');font('bold',6.4,MUT);doc.text(doc.splitTextToSize(k[0].toUpperCase(),kw-6),x+4,y+5);
+    font('bold',11.5,k[2]);txt(fmtN(k[1]),x+4,y+14);font('normal',6.6,MUT);txt(pdfTxt(k[3]),x+4,y+19);});
+  y+=31;
+  // ---- 1. financial summary
+  heading('Financial summary','Amounts in BDT');
+  const G=(t)=>[{content:t,colSpan:3,styles:{fontStyle:'bold',textColor:NAVY,fillColor:SOFT,fontSize:7.6}}];
+  const L=(n,k)=>['    '+n,String(C[k]||0),fmtN(T[k])];
+  TB(Object.assign(num([1,2]),{head:[['Particulars','Entries','Amount']],columnStyles:{1:{cellWidth:24},2:{cellWidth:38}},body:[
+    G('Money received into accounts'),L('Remittance in','credit'),L('Incentive received','inc'),L('Fund received','receive'),
+    G('Movements between accounts and cash'),L('Cash withdrawal','withdraw'),L('Account to account transfer','move'),
+    G('Sunnah'),L('Added to Sunnah (manual)','cashin'),L('Paid to Sunnah - Cash','cash'),L('Paid to Sunnah - Bank','bank'),L('Paid to Sunnah - Mobile banking','mobile'),
+    totRow(['    Total paid to Sunnah',String((C.cash||0)+(C.bank||0)+(C.mobile||0)),fmtN(paid)]),L('My Cross (profit)','cross'),
+    G('Balances'),['    Sunnah balance at start','',fmtN(sun.open)],['    Sunnah balance at end','',fmtN(sun.close)],
+    ['    Total in accounts at start','',fmtN(accOpen)],totRow(['    Total in accounts at end','',fmtN(accClose)])]}));
+  // ---- 2. account balances
+  heading('Account balances',pdfTxt(fmtD(from))+' - '+pdfTxt(fmtD(to)));
+  const ab=accs.map((o,i)=>[String(i+1),pdfTxt(o.a.name),pdfTxt(o.a.bank||'-'),pdfTxt(o.a.number||'-'),fmtN(o.d.open),fmtN(o.d.cr),fmtN(o.d.dr),fmtN(o.d.close)]);
   const st=accs.reduce((x,o)=>(x[0]+=o.d.open,x[1]+=o.d.cr,x[2]+=o.d.dr,x[3]+=o.d.close,x),[0,0,0,0]);
-  ab.push([{content:'Total',colSpan:2,styles:{fontStyle:'bold',fillColor:[233,239,248],textColor:navy}}].concat(st.map(v=>({content:fmtN(v),styles:{fontStyle:'bold',fillColor:[233,239,248],textColor:navy}}))));
-  autoTable(doc,Object.assign({},base,rightFrom(2),{startY:y+3,head:[['Account','A/C No','Opening','Credits','Debits','Closing']],body:ab.length>1?ab:[[{content:'No accounts',colSpan:6}]],
-    columnStyles:{3:{textColor:green},4:{textColor:red},5:{fontStyle:'bold'}}}));
-  // sunnah statement
-  y=doc.lastAutoTable.finalY+9;if(y>255){doc.addPage();y=18;}sec('Sunnah statement',y);
-  const sb=[[{content:'Closing balance',colSpan:4,styles:{fontStyle:'bold',textColor:navy,fillColor:[233,239,248]}},{content:fmtN(sun.close),styles:{fontStyle:'bold',textColor:navy,fillColor:[233,239,248]}}]];
-  sun.rows.forEach(r=>sb.push([r.date.split('-').reverse().join('-'),pdfTxt(r.title)+(r.sub?'\n'+pdfTxt(r.sub):''),r.amt<0?fmtN(-r.amt):'',r.amt>0?fmtN(r.amt):'',fmtN(r.bal)]));
-  if(!sun.rows.length)sb.push([{content:'No Sunnah entries this month',colSpan:5,styles:{halign:'center',textColor:muted}}]);
-  sb.push([{content:'Balance brought forward',colSpan:4,styles:{fontStyle:'bold',textColor:navy,fillColor:[243,246,251]}},{content:fmtN(sun.open),styles:{fontStyle:'bold',textColor:navy,fillColor:[243,246,251]}}]);
-  autoTable(doc,Object.assign({},base,rightFrom(2),{startY:y+3,head:[['Date','Particulars','Debit','Credit','Balance']],body:sb,
-    columnStyles:{0:{cellWidth:22},2:{cellWidth:27,textColor:red},3:{cellWidth:27,textColor:green},4:{cellWidth:30,fontStyle:'bold'}}}));
-  // all entries
-  y=doc.lastAutoTable.finalY+9;if(y>255){doc.addPage();y=18;}sec('All entries',y);
-  const KIND={credit:'Remittance In',inc:'Incentive',receive:'Fund Receive',withdraw:'Cash Withdrawal',move:'Account to Account',transfer:'Paid to Sunnah',pay:'Paid to Sunnah',cashin:'Added to Sunnah'};
-  const eb=all.slice().reverse().map(e=>{const r=evRow(e,true),t=e.t;
-    return [e.date.split('-').reverse().join('-'),isCross(t)?'My Cross':KIND[e.k]||e.k,pdfTxt(r.title)+(r.sub?'\n'+pdfTxt(r.sub):''),fmtN(evAmt(e))];});
-  autoTable(doc,Object.assign({},base,rightFrom(3),{startY:y+3,head:[['Date','Type','Details','Amount']],body:eb.length?eb:[[{content:'No entries this month',colSpan:4,styles:{halign:'center',textColor:muted}}]],
-    columnStyles:{0:{cellWidth:22},1:{cellWidth:34},3:{cellWidth:30,fontStyle:'bold'}}}));
+  ab.push(totRow([{content:'Total',colSpan:4,styles:{fontStyle:'bold',textColor:NAVY,fillColor:[235,240,247]}}].concat(st.map(fmtN))));
+  TB(Object.assign(num([4,5,6,7]),{head:[['#','Account','Bank','Account No','Opening','Credits','Debits','Closing']],body:ab,
+    columnStyles:{0:{cellWidth:7},4:{cellWidth:23},5:{cellWidth:23,textColor:GREEN},6:{cellWidth:22,textColor:RED},7:{cellWidth:25,fontStyle:'bold'}}}));
+  // statement table helper
+  const stmtTable=(d)=>{const b=[totRow([{content:'Closing balance   (credits '+fmtN(d.cr)+',  debits '+fmtN(d.dr)+')',colSpan:4,styles:{fontStyle:'bold',textColor:NAVY,fillColor:[235,240,247]}},fmtN(d.close)])];
+    d.rows.forEach(r=>b.push([dmy(r.date),pdfTxt(r.title)+(r.sub?'\n'+pdfTxt(r.sub):''),r.amt<0?fmtN(-r.amt):'',r.amt>0?fmtN(r.amt):'',fmtN(r.bal)]));
+    if(!d.rows.length)b.push([{content:'No transactions in this period',colSpan:5,styles:{halign:'center',textColor:MUT,fontStyle:'italic'}}]);
+    b.push([{content:'Balance brought forward',colSpan:4,styles:{fontStyle:'bold',textColor:NAVY,fillColor:SOFT}},{content:fmtN(d.open),styles:{fontStyle:'bold',textColor:NAVY,fillColor:SOFT}}]);
+    TB(Object.assign(num([2,3,4]),{head:[['Date','Particulars','Debit','Credit','Balance']],body:b,
+      columnStyles:{0:{cellWidth:21},2:{cellWidth:25,textColor:RED},3:{cellWidth:25,textColor:GREEN},4:{cellWidth:27,fontStyle:'bold'}}}));};
+  // ---- 3. sunnah statement
+  heading('Sunnah statement','Newest first');stmtTable(sun);
+  // ---- 4. account statements
+  heading('Account statements','One per account, newest first');
+  accs.forEach(o=>{need(30);doc.setFillColor(...SOFT);doc.rect(M,y-4,CW,8,'F');font('bold',9.2,NAVY);txt(pdfTxt(o.a.name),M+2.5,y+1.4);
+    font('normal',8,MUT);txt(pdfTxt([o.a.bank,o.a.number?'A/C '+o.a.number:''].filter(Boolean).join('   |   ')),W-M-2.5,y+1.4,{align:'right'});y+=6;stmtTable(o.d);});
+  // ---- 5. pending incentives
+  heading('Pending incentives','Not yet received as on '+pdfTxt(fmtD(to)));
+  const pb=pend.map(t=>[dmy(t.date),pdfTxt(accName(t.accId)),fmtN(t.amount),(t.rate!=null?t.rate:db.rate)+'%',fmtN(incOf(t))]);
+  if(pb.length)pb.push(totRow([{content:'Total pending',colSpan:4,styles:{fontStyle:'bold',textColor:NAVY,fillColor:[235,240,247]}},fmtN(pend.reduce((x,t)=>x+incOf(t),0))]));
+  TB(Object.assign(num([2,3,4]),{head:[['Remittance date','Account','Remittance','Rate','Incentive due']],body:pb.length?pb:[[{content:'No pending incentives',colSpan:5,styles:{halign:'center',textColor:MUT,fontStyle:'italic'}}]],
+    columnStyles:{4:{textColor:GOLD,fontStyle:'bold'}}}));
+  // ---- 6. account register
+  heading('Account register','Master data for re-creating accounts');
+  TB(Object.assign(num([4]),{head:[['#','Account name','Bank / type','Account number','Opening balance','Opened on']],
+    body:db.accounts.map((a,i)=>[String(i+1),pdfTxt(a.name),pdfTxt(a.bank||'-'),pdfTxt(a.number||'-'),fmtN(+a.opening||0),dmy(a.created)||'-']).concat([[{content:'Incentive rate setting: '+db.rate+'%',colSpan:6,styles:{textColor:MUT,fontStyle:'italic'}}]]),
+    columnStyles:{0:{cellWidth:7}}}));
+  // ---- 7. detailed entry log
+  heading('Detailed entry log','Every entry in date order, full details');
+  const eb=all.map((e,i)=>[String(i+1),dmy(e.date),String(e.t.id).slice(-6).toUpperCase()+(e.k==='inc'?'-I':''),kindOf(e),entryDetail(e),fmtN(evAmt(e))]);
+  TB(Object.assign(num([5]),{head:[['#','Date','Ref','Type','Details','Amount']],body:eb.length?eb:[[{content:'No entries in this period',colSpan:6,styles:{halign:'center',textColor:MUT,fontStyle:'italic'}}]],
+    columnStyles:{0:{cellWidth:8},1:{cellWidth:20},2:{cellWidth:17,fontSize:7,textColor:MUT},3:{cellWidth:27},5:{cellWidth:25,fontStyle:'bold'}}}));
+  // ---- closing note
+  need(30);doc.setDrawColor(...LINE);doc.setFillColor(...SOFT);doc.roundedRect(M,y,CW,24,1.5,1.5,'FD');
+  font('bold',8.4,NAVY);txt('Record integrity',M+4,y+6);font('normal',7.6,INK);
+  doc.text(doc.splitTextToSize('This report lists every entry recorded for the period with its full details, the opening and closing balance of every account and of Sunnah, and the master data of all accounts. '+
+    (isAll?'It contains the complete history and is sufficient to re-create all records.':'Kept together with the reports of earlier months, it is sufficient to re-create all records.'),CW-8),M+4,y+11);
+  font('normal',6.8,MUT);txt('Fingerprint (SHA-256): '+fp,M+4,y+21);y+=30;
+  // ---- header + footer on every page
   const n=doc.getNumberOfPages();
-  for(let i=1;i<=n;i++){doc.setPage(i);doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(...muted);
-    doc.text('Sunnah monthly report - '+ymName(ym)+'. System generated, no signature required.',M,290);doc.text('Page '+i+' of '+n,W-M,290,{align:'right'});}
+  for(let i=1;i<=n;i++){doc.setPage(i);
+    doc.setFillColor(...NAVY);doc.rect(0,0,W,i===1?24:14,'F');
+    font('bold',i===1?16:11,[255,255,255]);txt('SUNNAH',M,i===1?14:9.3);
+    font('normal',8,[205,218,235]);txt((isAll?'Complete Records Report':'Monthly Account Report')+'  |  '+pdfTxt(R.label),W-M,i===1?11:9.3,{align:'right'});
+    if(i===1){font('normal',7.5,[205,218,235]);txt('Remittance & Sunnah ledger',M,19);txt(RID,W-M,17,{align:'right'});}
+    doc.setDrawColor(...LINE);doc.setLineWidth(.3);doc.line(M,H-14,W-M,H-14);
+    font('normal',7,MUT);txt('Confidential  |  System generated, no signature required  |  '+RID,M,H-9);txt('Page '+i+' of '+n,W-M,H-9,{align:'right'});}
   return doc;
 }
 async function reportOut(mode){
-  const ym=$('repMonth').value;if(!ym)return toast('Select a month');
+  const R=repRange();if(!R)return toast('Select a month');
   if(!window.PDFLIB){toast('Preparing PDF…');try{await loadPdfLib();}catch(e){return toast(e.message);}if(!isNative)return toast('PDF ready. Tap again');}
-  await pdfExport(makeReport(ym),'Sunnah-Monthly-Report-'+ym+'.pdf','Sunnah Monthly Report '+ymName(ym),mode);
+  await pdfExport(makeReport(R),'Sunnah-Report-'+R.file+'.pdf','Sunnah Report '+R.label,mode);
 }
 
 /* ---------- home ---------- */
