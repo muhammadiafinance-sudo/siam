@@ -562,8 +562,7 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
 <!-- Account modal -->
 <div class="modal-bg" id="accModal"><div class="modal">
   <h3><span id="accModalTitle">Add Account</span><button class="x" onclick="closeModal('accModal')">×</button></h3>
-  <div class="f"><label>Account Name *</label><input id="aName"></div>
-  <div class="f"><label>Account Holder</label><input id="aHolder" autocomplete="off"></div>
+  <div class="f"><label>Account Holder *</label><input id="aHolder" autocomplete="off"></div>
   <div class="f"><label>Account Number</label><input id="aNum" inputmode="numeric" autocomplete="off"></div>
   <div class="f"><label>Bank / Type</label><input id="aBank"></div>
   <div class="f"><label>Branch Name</label><input id="aBranch" autocomplete="off"></div>
@@ -716,7 +715,9 @@ const byTime=(a,b)=>a.date===b.date?(a.created||0)-(b.created||0):(a.date<b.date
 /* ---------- storage ---------- */
 function saveLocal(){try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){toast('Could not save!');}}
 function save(){saveLocal();queuePush();}
-function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.accounts)db=Object.assign({accounts:[],txns:[],rate:2.5,openCash:0},d);}catch(e){}migrate();}
+// accounts have one name, the account holder (older data may have a separate account name)
+const oneName=a=>{const h=(a.holder||a.name||'').trim();return h&&(a.holder!==h||a.name!==h)?Object.assign(a,{holder:h,name:h}):a;};
+function load(){try{const d=JSON.parse(localStorage.getItem(KEY));if(d&&d.accounts)db=Object.assign({accounts:[],txns:[],rate:2.5,openCash:0},d);}catch(e){}migrate();db.accounts.forEach(oneName);}
 function migrate(){
   const v=db.version||1;if(v>=4)return;
   if(v>=3)return migrate4();
@@ -1041,8 +1042,8 @@ function makeReport(R){
     columnStyles:{4:{textColor:GOLD,fontStyle:'bold'}}}));
   // ---- 6. account register
   heading('Account register','Master data for re-creating accounts');
-  TB(Object.assign(num([5]),{head:[['#','Account name / holder','Bank / branch','Account number','Routing','Opening','Opened on']],
-    body:db.accounts.map((a,i)=>[String(i+1),pdfTxt(a.name)+(a.holder?'\n'+pdfTxt(a.holder):''),pdfTxt(a.bank||'-')+(a.branch?'\n'+pdfTxt(a.branch):''),pdfTxt(a.number||'-'),pdfTxt(a.routing||'-'),fmtN(+a.opening||0),dmy(a.created)||'-']).concat([[{content:'Incentive rate setting: '+db.rate+'%',colSpan:7,styles:{textColor:MUT,fontStyle:'italic'}}]]),
+  TB(Object.assign(num([5]),{head:[['#','Account holder','Bank / branch','Account number','Routing','Opening','Opened on']],
+    body:db.accounts.map((a,i)=>[String(i+1),pdfTxt(a.holder||a.name),pdfTxt(a.bank||'-')+(a.branch?'\n'+pdfTxt(a.branch):''),pdfTxt(a.number||'-'),pdfTxt(a.routing||'-'),fmtN(+a.opening||0),dmy(a.created)||'-']).concat([[{content:'Incentive rate setting: '+db.rate+'%',colSpan:7,styles:{textColor:MUT,fontStyle:'italic'}}]]),
     columnStyles:{0:{cellWidth:7}}}));
   // ---- 7. detailed entry log
   heading('Detailed entry log','Every entry in date order, full details');
@@ -1284,16 +1285,16 @@ function confirmReceive(){
 /* ---------- accounts ---------- */
 function openAccModal(acc){
   editingAcc=acc||null;$('accModalTitle').textContent=acc?'Edit Account':'Add Account';
-  $('aName').value=acc?acc.name:'';$('aNum').value=acc?acc.number||'':'';$('aBank').value=acc?acc.bank||'':'';
-  $('aHolder').value=acc?acc.holder||'':'';$('aBranch').value=acc?acc.branch||'':'';$('aRouting').value=acc?acc.routing||'':'';$('aOpen').value=acc&&acc.opening?acc.opening:'';
+  $('aNum').value=acc?acc.number||'':'';$('aBank').value=acc?acc.bank||'':'';
+  $('aHolder').value=acc?acc.holder||acc.name||'':'';$('aBranch').value=acc?acc.branch||'':'';$('aRouting').value=acc?acc.routing||'':'';$('aOpen').value=acc&&acc.opening?acc.opening:'';
   const locked=acc&&db.txns.some(t=>t.accId===acc.id||t.toAcc===acc.id);
   pickColor(acc?CARD_COLORS.indexOf(cardColor(acc)):db.accounts.length%CARD_COLORS.length);
   $('aOpen').disabled=!!locked;
-  $('accModal').classList.add('show');setTimeout(()=>$('aName').focus(),100);
+  $('accModal').classList.add('show');setTimeout(()=>$('aHolder').focus(),100);
 }
 function saveAccount(){
-  const name=$('aName').value.trim();if(!name)return toast('Enter account name');
-  const data={name,number:$('aNum').value.trim(),bank:$('aBank').value.trim(),holder:$('aHolder').value.trim(),branch:$('aBranch').value.trim(),routing:$('aRouting').value.trim(),color:pickedColor};
+  const name=$('aHolder').value.trim();if(!name)return toast('Enter account holder');
+  const data={name,number:$('aNum').value.trim(),bank:$('aBank').value.trim(),holder:name,branch:$('aBranch').value.trim(),routing:$('aRouting').value.trim(),color:pickedColor};
   if(editingAcc){if(!$('aOpen').disabled)data.opening=+$('aOpen').value||0;data.upd=Date.now();Object.assign(editingAcc,data);toast('Account updated');}
   else{db.accounts.push(Object.assign(data,{id:uid(),opening:+$('aOpen').value||0,created:today(),ts:Date.now()}));toast('Account added');}
   save();closeModal('accModal');render();
@@ -1465,7 +1466,7 @@ function importData(e){
   closeMenu();const f=e.target.files[0];if(!f)return;const r=new FileReader();
   r.onload=()=>{try{const d=JSON.parse(r.result);if(!d.accounts||!d.txns)throw 0;
     if(!confirm('Replace current data with this backup?'))return;
-    db=Object.assign({rate:2.5,openCash:0},d);migrate();save();curAcc=null;closeModal('setModal');goHome();toast('Backup restored');}catch(err){toast('Invalid backup file');}};
+    db=Object.assign({rate:2.5,openCash:0},d);migrate();db.accounts.forEach(oneName);save();curAcc=null;closeModal('setModal');goHome();toast('Backup restored');}catch(err){toast('Invalid backup file');}};
   r.readAsText(f);e.target.value='';
 }
 function clearAll(){
@@ -1530,7 +1531,7 @@ function mergeDb(a,b){
   const pin=((b.pin&&b.pin.upd)||0)>((a.pin&&a.pin.upd)||0)?b.pin:a.pin;
   const byKey=(k)=>(x,y)=>((x[k]||0)-(y[k]||0))||(x.id<y.id?-1:x.id>y.id?1:0);
   return {
-    accounts:[...accs.values()].filter(x=>!dead.has(x.id)&&(x.ts||0)>=resetAt).sort(byKey('ts')),
+    accounts:[...accs.values()].map(x=>oneName(Object.assign({},x))).filter(x=>!dead.has(x.id)&&(x.ts||0)>=resetAt).sort(byKey('ts')),
     txns:[...txs.values()].filter(t=>(t.created||0)>=resetAt).sort(byKey('created')),
     rate:set.rate!=null?set.rate:2.5,setUpd:set.setUpd||0,deleted:[...dead].sort(),resetAt,version:4,openCash:0,pin:pin||null
   };
@@ -1689,7 +1690,7 @@ const recentTx=()=>db.txns.slice().sort((a,b)=>(b.created||0)-(a.created||0));
 const payTos=m=>recentTx().filter(t=>t.type==='pay'&&t.method===m&&t.payTo);
 const SUGGEST={
   tNote:()=>uniq(recentTx().map(t=>t.note)),
-  aName:()=>uniq(db.accounts.map(a=>a.name)),
+  aHolder:()=>uniq(db.accounts.map(a=>a.holder||a.name)),
   aBank:()=>uniq(db.accounts.map(a=>a.bank).concat(payTos('bank').map(t=>t.payTo.bank),BD_BANKS)),
   pBankName:()=>uniq(payTos('bank').map(t=>t.payTo.bank).concat(db.accounts.map(a=>a.bank),BD_BANKS)),
   pHolder:()=>uniq(payTos('bank').map(t=>({v:t.payTo.holder,d:[t.payTo.acc&&'A/C '+t.payTo.acc,t.payTo.bank].filter(Boolean).join(' · '),p:t.payTo}))),
@@ -1735,7 +1736,7 @@ function setupSuggest(){
 
 /* ---------- account details as text ---------- */
 function accountText(a,n){
-  const L=[[n?n+'. ':'','Account Holder',a.holder],['','Account Number',a.number],['','Bank',a.bank],['','Branch',a.branch],['','Routing Number',a.routing],['','Account Name',a.name]].filter(x=>x[2]);
+  const L=[[n?n+'. ':'','Account Holder',a.holder||a.name],['','Account Number',a.number],['','Bank',a.bank],['','Branch',a.branch],['','Routing Number',a.routing]].filter(x=>x[2]);
   return L.map((x,i)=>(i===0&&n?n+'. ':(n?'   ':''))+x[1]+': '+x[2]).join('\n');
 }
 // all accounts in the order shown on the Accounts page (current sort)
