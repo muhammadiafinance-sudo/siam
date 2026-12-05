@@ -385,6 +385,8 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
     <button class="icon-btn" title="Menu" onclick="toggleMenu(event)">⋮</button>
     <div class="menu" id="menu">
       <button onclick="openSettings()">Settings</button>
+      <button onclick="closeMenu();shareAccounts()">Share All Accounts</button>
+      <button onclick="closeMenu();copyText(accountsText(),'All accounts copied')">Copy All Accounts</button>
       <hr>
       <hr>
       <button class="printBtn" onclick="window.print()">Print</button>
@@ -515,6 +517,8 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
         <button class="icon-btn dots" title="Account options" onclick="toggleAccMenu(event)">⋮</button>
         <div class="menu" id="accMenu">
           <button onclick="closeMenu();editAccount()">Edit Account</button>
+          <button onclick="closeMenu();shareText(accountText(accOf(curAcc)),accOf(curAcc).name)">Share Account Details</button>
+          <button onclick="closeMenu();copyText(accountText(accOf(curAcc)),'Account details copied')">Copy Account Details</button>
           <button onclick="closeMenu();sharePdf('sLedger')">Share Statement</button>
           <button onclick="closeMenu();downloadPdf('sLedger')">Download Statement</button>
           <button class="printBtn" onclick="closeMenu();window.print()">Print Statement</button>
@@ -559,8 +563,11 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
 <div class="modal-bg" id="accModal"><div class="modal">
   <h3><span id="accModalTitle">Add Account</span><button class="x" onclick="closeModal('accModal')">×</button></h3>
   <div class="f"><label>Account Name *</label><input id="aName"></div>
-  <div class="f"><label>Account Number</label><input id="aNum"></div>
+  <div class="f"><label>Account Holder</label><input id="aHolder" autocomplete="off"></div>
+  <div class="f"><label>Account Number</label><input id="aNum" inputmode="numeric" autocomplete="off"></div>
   <div class="f"><label>Bank / Type</label><input id="aBank"></div>
+  <div class="f"><label>Branch Name</label><input id="aBranch" autocomplete="off"></div>
+  <div class="f"><label>Routing Number</label><input id="aRouting" inputmode="numeric" autocomplete="off"></div>
   <div class="f"><label>Card Colour</label><div class="swatches" id="aColors"></div></div>
   <div class="f"><label>Opening Balance (optional)</label><input type="number" id="aOpen" placeholder="0"><div class="hint" id="aOpenHint"></div></div>
   <div class="mbtns"><button class="btn btn-o" onclick="closeModal('accModal')">Cancel</button><button class="btn btn-p" onclick="saveAccount()">Save</button></div>
@@ -1034,8 +1041,8 @@ function makeReport(R){
     columnStyles:{4:{textColor:GOLD,fontStyle:'bold'}}}));
   // ---- 6. account register
   heading('Account register','Master data for re-creating accounts');
-  TB(Object.assign(num([4]),{head:[['#','Account name','Bank / type','Account number','Opening balance','Opened on']],
-    body:db.accounts.map((a,i)=>[String(i+1),pdfTxt(a.name),pdfTxt(a.bank||'-'),pdfTxt(a.number||'-'),fmtN(+a.opening||0),dmy(a.created)||'-']).concat([[{content:'Incentive rate setting: '+db.rate+'%',colSpan:6,styles:{textColor:MUT,fontStyle:'italic'}}]]),
+  TB(Object.assign(num([5]),{head:[['#','Account name / holder','Bank / branch','Account number','Routing','Opening','Opened on']],
+    body:db.accounts.map((a,i)=>[String(i+1),pdfTxt(a.name)+(a.holder?'\n'+pdfTxt(a.holder):''),pdfTxt(a.bank||'-')+(a.branch?'\n'+pdfTxt(a.branch):''),pdfTxt(a.number||'-'),pdfTxt(a.routing||'-'),fmtN(+a.opening||0),dmy(a.created)||'-']).concat([[{content:'Incentive rate setting: '+db.rate+'%',colSpan:7,styles:{textColor:MUT,fontStyle:'italic'}}]]),
     columnStyles:{0:{cellWidth:7}}}));
   // ---- 7. detailed entry log
   heading('Detailed entry log','Every entry in date order, full details');
@@ -1090,7 +1097,7 @@ function vcardHTML(a,i){
       <div class="vc-top"><div class="vc-bank">${ICON_BANK}<span>${esc(a.bank||a.name)}</span></div><div class="vc-type">Debit Card</div></div>
       <div class="vc-mid">${ICON_CHIP}${ICON_NFC}</div>
       <div class="vc-num">${esc(cardNum(a.number))}</div>
-      <div class="vc-bot"><div class="vc-holder">${esc(a.name)}</div>
+      <div class="vc-bot"><div class="vc-holder">${esc(a.holder||a.name)}</div>
         <div class="vc-bal tapbal" data-k="${k}"><small>Avail<br>Bal</small><b>${balHtml(s.bal,k)}</b></div></div>
     </div>${s.nP?`<div class="vc-pend">Pending ${tk(s.iP)}</div>`:''}
   </div>`;
@@ -1277,7 +1284,8 @@ function confirmReceive(){
 /* ---------- accounts ---------- */
 function openAccModal(acc){
   editingAcc=acc||null;$('accModalTitle').textContent=acc?'Edit Account':'Add Account';
-  $('aName').value=acc?acc.name:'';$('aNum').value=acc?acc.number||'':'';$('aBank').value=acc?acc.bank||'':'';$('aOpen').value=acc&&acc.opening?acc.opening:'';
+  $('aName').value=acc?acc.name:'';$('aNum').value=acc?acc.number||'':'';$('aBank').value=acc?acc.bank||'':'';
+  $('aHolder').value=acc?acc.holder||'':'';$('aBranch').value=acc?acc.branch||'':'';$('aRouting').value=acc?acc.routing||'':'';$('aOpen').value=acc&&acc.opening?acc.opening:'';
   const locked=acc&&db.txns.some(t=>t.accId===acc.id||t.toAcc===acc.id);
   pickColor(acc?CARD_COLORS.indexOf(cardColor(acc)):db.accounts.length%CARD_COLORS.length);
   $('aOpen').disabled=!!locked;
@@ -1285,7 +1293,7 @@ function openAccModal(acc){
 }
 function saveAccount(){
   const name=$('aName').value.trim();if(!name)return toast('Enter account name');
-  const data={name,number:$('aNum').value.trim(),bank:$('aBank').value.trim(),color:pickedColor};
+  const data={name,number:$('aNum').value.trim(),bank:$('aBank').value.trim(),holder:$('aHolder').value.trim(),branch:$('aBranch').value.trim(),routing:$('aRouting').value.trim(),color:pickedColor};
   if(editingAcc){if(!$('aOpen').disabled)data.opening=+$('aOpen').value||0;data.upd=Date.now();Object.assign(editingAcc,data);toast('Account updated');}
   else{db.accounts.push(Object.assign(data,{id:uid(),opening:+$('aOpen').value||0,created:today(),ts:Date.now()}));toast('Account added');}
   save();closeModal('accModal');render();
@@ -1724,6 +1732,29 @@ function setupSuggest(){
     box.addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(+b.dataset.i);});
   });
 }
+
+/* ---------- account details as text ---------- */
+function accountText(a,n){
+  const L=[[n?n+'. ':'','Account Holder',a.holder],['','Account Number',a.number],['','Bank',a.bank],['','Branch',a.branch],['','Routing Number',a.routing],['','Account Name',a.name]].filter(x=>x[2]);
+  return L.map((x,i)=>(i===0&&n?n+'. ':(n?'   ':''))+x[1]+': '+x[2]).join('\n');
+}
+// all accounts in the order shown on the Accounts page (current sort)
+function accountsText(){
+  const ids=[...document.querySelectorAll('#cvStage .vc')].map(c=>c.getAttribute('onclick').match(/'([^']+)'\)/)[1]);
+  const list=ids.length===db.accounts.length?ids.map(accOf):db.accounts;
+  return 'Accounts ('+list.length+')\n\n'+list.map((a,i)=>accountText(a,i+1)).join('\n\n');
+}
+async function copyText(t,msg){
+  try{await navigator.clipboard.writeText(t);}
+  catch(e){const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');}catch(_){}ta.remove();}
+  toast(msg||'Copied');
+}
+async function shareText(t,title){
+  if(isNative&&Capacitor.Plugins.Share){try{await Capacitor.Plugins.Share.share({title,text:t,dialogTitle:'Share'});}catch(e){if(!/cancel/i.test(String(e&&e.message)))copyText(t);}return;}
+  if(navigator.share){try{await navigator.share({title,text:t});}catch(e){if(e&&e.name!=='AbortError')copyText(t);}return;}
+  copyText(t,'Copied (sharing not supported here)');
+}
+function shareAccounts(){if(!db.accounts.length)return toast('No accounts yet');shareText(accountsText(),'Accounts');}
 
 /* ---------- update notice ---------- */
 // Android: compare this build with the latest GitHub release "apk" (title ends with "(build N)").
