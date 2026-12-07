@@ -291,6 +291,9 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
 .seg button{flex:1;white-space:nowrap;border:0;background:transparent;padding:10px 6px;border-radius:8px;font-weight:600;font-size:14px;color:var(--muted);cursor:pointer}
 .seg button.on{background:#fff;color:var(--purple);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .tx-a.neu{color:var(--blue)}
+.ed{cursor:pointer}.st-tbl tr.ed:hover td,.tx.ed:hover{background:#eef4fc}
+.edit-tag{display:inline-block;margin-left:6px;font-size:10px;font-weight:700;color:var(--blue);border:1px solid #b9d7f3;border-radius:8px;padding:0 6px;vertical-align:middle}
+@media print{.edit-tag{display:none}}
 .sort-row{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:-4px 0 4px}
 .sort-row label{font-size:13px;color:var(--muted);font-weight:600}
 .sort-row select{width:auto;padding:7px 30px 7px 10px;font-size:13px;font-weight:600;border-radius:18px;color:var(--navy);background-color:#fff}
@@ -779,7 +782,7 @@ function ledgerHTML(rows,emptyMsg,pref){
   let html='',last=null;
   rows.forEach((r,i)=>{const k=(pref||'lg')+':'+(rows.length-i);
     if(r.date!==last){html+=`<div class="lg-h">${fmtD(r.date)}</div>`;last=r.date;}
-    html+=`<div class="tx ${r.cls&&r.cls!='neu'?r.cls:''}"><div><div class="tx-t">${r.title}</div>${r.sub?`<div class="tx-s">${r.sub}</div>`:''}</div>
+    html+=`<div class="tx ${r.cls&&r.cls!='neu'?r.cls:''}${r.tx?' ed':''}"${r.tx?` data-tx="${r.tx}"`:''}><div><div class="tx-t">${r.title}${r.tx?'<span class="edit-tag">Edit</span>':''}</div>${r.sub?`<div class="tx-s">${r.sub}</div>`:''}</div>
       <div class="tx-r"><div class="tx-a ${r.cls=='neu'?'neu':r.amt>0?'pos':''}">${r.amtTxt||sTk(r.amt)}</div>${r.bal!=null?`<div class="tx-b">${tk(r.bal)}</div>`:''}</div></div>`;
   });
   return html;
@@ -809,7 +812,7 @@ function stmtData(o){
 function stmtHTML(o,id){
   const d=stmtData(o);if(id)STMT[id]=d;
   const nar=window.innerWidth<600,cols=nar?4:5;
-  const body=d.rows.map(r=>`<tr><td>${fmtDs(r.date)}</td><td><div class="ds">${r.title}</div>${r.sub?`<div class="ss">${r.sub}</div>`:''}</td>
+  const body=d.rows.map(r=>`<tr${r.tx?` class="ed" data-tx="${r.tx}"`:''}><td>${fmtDs(r.date)}</td><td><div class="ds">${r.title}${r.tx?'<span class="edit-tag">Edit</span>':''}</div>${r.sub?`<div class="ss">${r.sub}</div>`:''}</td>
       ${nar?`<td class="n ${r.amt<0?'dr':'cr'}">${r.amt<0?'−':'+'}${fmtN(Math.abs(r.amt))}</td>`
         :`<td class="n dr">${r.amt<0?fmtN(-r.amt):''}</td><td class="n cr">${r.amt>0?fmtN(r.amt):''}</td>`}<td class="n bl">${fmtN(r.bal)}</td></tr>`).join('');
   return `<div class="stmt">
@@ -1177,7 +1180,8 @@ function evRow(e,withAcc){
     case 'cashin':return {amt:a,title:'Added to Sunnah',sub:esc(t.note)};
   }
 }
-function sunnahRows(){const rows=[];allEvents().forEach(e=>{const d=sunD(e);if(!d)return;const r=evRow(e,true);rows.push({date:e.date,title:r.title,sub:r.sub,amt:evAmt(e)*d});});return rows;}
+const editable=t=>t.type==='credit'||t.type==='pay';
+function sunnahRows(){const rows=[];allEvents().forEach(e=>{const d=sunD(e);if(!d)return;const r=evRow(e,true);rows.push({date:e.date,title:r.title,sub:r.sub,amt:evAmt(e)*d,tx:e.k!=='inc'&&editable(e.t)?e.t.id:null});});return rows;}
 function renderSunnah(){
   const ss=sunStats();
   $('sBalS').textContent=tk(ss.bal);$('sGot').textContent=tk(ss.got);$('sPaid').textContent=tk(ss.paid);$('sCross').textContent=tk(ss.cross);
@@ -1210,7 +1214,7 @@ function renderHistory(){
     if((f&&e.date<f)||(to&&e.date>to)||(ty.size&&!ty.has(kk==='transfer'?'pay':kk)))return;
     const a=evAmt(e);
     if(e.k==='credit')c+=a;else if(e.k==='receive')r+=a;else if(e.k==='inc')i+=a;else if(e.k==='withdraw')w+=a;else if((e.k==='pay'&&!isCross(e.t))||e.k==='transfer')p+=a;
-    const row=evRow(e,true);row.date=e.date;rows.push(row);
+    const row=evRow(e,true);row.date=e.date;if(e.k!=='inc'&&editable(e.t))row.tx=e.t.id;rows.push(row);
   });
   $('hC').textContent=tk(c);$('hR').textContent=tk(r);$('hI').textContent=tk(i);$('hW').textContent=tk(w);$('hP').textContent=tk(p);
   $('hLedger').innerHTML=ledgerHTML(rows.reverse(),'No transactions');
@@ -1225,7 +1229,7 @@ function accountRows(a){
   let bal=s.open;const rows=[];
   allEvents().filter(e=>e.t.accId===a.id||e.t.toAcc===a.id).forEach(e=>{
     const t=e.t;
-    if(e.k==='credit'){bal+=t.amount;rows.push({date:e.date,amt:t.amount,bal,title:'Remittance received',
+    if(e.k==='credit'){bal+=t.amount;rows.push({date:e.date,amt:t.amount,bal,tx:t.id,title:'Remittance received',
       sub:subJoin(t.party?'From '+esc(t.party):'',noSun(t)?'Not added to Sunnah':'',t.incStatus==='pending'?'<span class="gold">Incentive pending</span>':'',esc(t.note))});}
     else if(e.k==='inc'){const v=incOf(t);bal+=v;rows.push({date:e.date,amt:v,bal,title:'Incentive received '+(t.rate!=null?t.rate:db.rate)+'%',
       sub:'On remittance of '+tk(t.amount)});}
@@ -1278,7 +1282,7 @@ function confirmReceive(){
   const t=db.txns.find(x=>x.id===rcvId);if(!t)return;
   const d=$('rDate').value;if(!d)return toast('Select date');
   if(d<t.date)return toast('Date cannot be before the remittance date');
-  t.incStatus='received';t.incDate=d;t.incCreated=Date.now();
+  t.incStatus='received';t.incDate=d;t.incCreated=Date.now();t.upd=Date.now();
   save();closeModal('rcvModal');render();toast('Incentive added to balance');
 }
 
@@ -1326,8 +1330,10 @@ function setMethod(m){
   $('tNoteLbl').textContent=m==='bank'?'Narration':'Note';
 }
 const hidePayFields=()=>{$('tBankWrap').style.display='none';$('tMobWrap').style.display='none';$('tNoteLbl').textContent='Note';};
+let editTx=null,_editing=false;
+function editReset(){if(!_editing){editTx=null;$('tSave').textContent='Save';}}
 function openTxn(type){
-  unmountInline();txnType=type;
+  editReset();unmountInline();txnType=type;
   $('tPendWrap').style.display=type==='credit'?'block':'none';
   $('tNoSunWrap').style.display=type==='credit'||type==='receive'?'block':'none';$('tNoSun').checked=false;
   $('tMethodWrap').style.display='none';$('tAccWrap').style.display='none';$('tToWrap').style.display='none';hidePayFields();
@@ -1335,7 +1341,7 @@ function openTxn(type){
   resetTxnForm();
 }
 function openPay(method){
-  txnType='pay';
+  editReset();txnType='pay';
   ['pHolder','pBankAcc','pBankName','pOp','pMobAcc'].forEach(id=>$(id).value='');
   $('tPendWrap').style.display='none';$('tNoSunWrap').style.display='none';$('tMethodWrap').style.display='block';$('tAccWrap').style.display='none';$('tToWrap').style.display='none';
   $('txnTitle').textContent='Pay Sunnah';$('tSave').className='btn btn-pu';
@@ -1349,6 +1355,7 @@ function fillTo(){
   if([...$('tTo').options].some(o=>o.value===cur))$('tTo').value=cur;
 }
 function openTransfer(accId){
+  editReset();
   unmountInline();
   if(db.accounts.length<2)return toast('Add another account first');
   txnType='move';hidePayFields();
@@ -1369,7 +1376,7 @@ function closeTxn(){
 }
 function togglePay(){if(inlineTxn)return closeTxn();openPay();}
 function resetTxnForm(){
-  if(txnType==='pay'){
+  if(txnType==='pay'&&!editTx){
     $('tDate').value=today();$('tAmt').value='';$('tNote').value='';$('tPend').checked=false;
     $('payInline').appendChild(txnBox());inlineTxn=true;$('payBtn').classList.add('on');
     requestAnimationFrame(()=>requestAnimationFrame(()=>$('payInline').classList.add('open')));
@@ -1387,6 +1394,20 @@ function txnHint(){
   else if(txnType==='pay'){const c=sunStats().bal;
     if(v>c){h.className='warn';h.textContent=`More than Sunnah balance (${tk(c)})`;}}
 }
+// open a saved remittance or Sunnah payment in its form, filled in
+function openEdit(id){
+  const t=db.txns.find(x=>x.id===id);if(!t||!editable(t))return;
+  editTx=t;_editing=true;
+  try{
+    if(t.type==='credit'){openTxn('credit');$('txnTitle').textContent='Edit Remittance';
+      $('tPend').checked=t.incStatus==='pending';$('tNoSun').checked=noSun(t);}
+    else{const m=t.method==='transfer'?'bank':(t.method||'cash');openPay(m);$('txnTitle').textContent='Edit Sunnah Payment';
+      const p=t.payTo||{};$('pHolder').value=p.holder||'';$('pBankAcc').value=m==='bank'?p.acc||'':'';$('pBankName').value=p.bank||'';
+      $('pOp').value=p.op||'';$('pMobAcc').value=m==='mobile'?p.acc||'':'';}
+  }finally{_editing=false;}
+  $('tDate').value=t.date;$('tAmt').value=t.amount;$('tNote').value=t.note||'';$('tSave').textContent='Save changes';txnHint();
+}
+document.addEventListener('click',e=>{if(e.target.closest('.tapbal'))return;const r=e.target.closest('[data-tx]');if(r)openEdit(r.dataset.tx);});
 function saveTxn(){
   const amt=+$('tAmt').value;if(!amt||amt<=0)return toast('Enter a valid amount');
   const date=$('tDate').value;if(!date)return toast('Select date');
@@ -1411,6 +1432,14 @@ function saveTxn(){
       if(!t.payTo.op)return toast('Select mobile banking operator');if(!t.payTo.acc)return toast('Enter account number');
     }
     if(amt>sunStats().bal&&!confirm('Amount is more than Sunnah balance. Save anyway?'))return;
+  }
+  if(editTx){
+    const o=editTx;
+    if(o.type==='credit'){t.accId=o.accId;t.rate=o.rate!=null?o.rate:db.rate;t.inc=r2(amt*t.rate/100);
+      if(t.incStatus==='received'){t.incDate=o.incStatus==='received'&&o.incDate?o.incDate:date;t.incCreated=o.incCreated||Date.now();}}
+    if(!confirm('Save changes to this entry?'))return;
+    const keep={id:o.id,created:o.created||t.created};Object.keys(o).forEach(k=>delete o[k]);Object.assign(o,t,keep,{upd:Date.now()});
+    editTx=null;save();closeTxn();render();toast('Entry updated');return;
   }
   if(!confirm('Save this entry? It cannot be deleted later.'))return;
   db.txns.push(t);save();closeTxn();render();
@@ -1526,7 +1555,7 @@ function mergeDb(a,b){
   const accs=new Map();
   [...(a.accounts||[]),...(b.accounts||[])].forEach(x=>{const o=accs.get(x.id);if(!o||(x.upd||x.ts||0)>(o.upd||o.ts||0))accs.set(x.id,x);});
   const txs=new Map();
-  [...(a.txns||[]),...(b.txns||[])].forEach(t=>{const o=txs.get(t.id);if(!o||(o.incStatus==='pending'&&t.incStatus==='received'))txs.set(t.id,t);});
+  [...(a.txns||[]),...(b.txns||[])].forEach(t=>{const o=txs.get(t.id);if(!o||(t.upd||0)>(o.upd||0)||((t.upd||0)===(o.upd||0)&&o.incStatus==='pending'&&t.incStatus==='received'))txs.set(t.id,t);});
   const set=(b.setUpd||0)>(a.setUpd||0)?b:a;
   const pin=((b.pin&&b.pin.upd)||0)>((a.pin&&a.pin.upd)||0)?b.pin:a.pin;
   const byKey=(k)=>(x,y)=>((x[k]||0)-(y[k]||0))||(x.id<y.id?-1:x.id>y.id?1:0);
