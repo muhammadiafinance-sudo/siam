@@ -348,7 +348,8 @@ body.entering #home .row,body.entering #home .sort-row{animation-delay:.26s}body
 .sg button b{color:var(--blue)}
 .sg button small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
 #tMethodWrap .seg{display:grid;grid-template-columns:1fr 1fr}
-@media(min-width:600px){#tMethodWrap .seg{grid-template-columns:repeat(4,1fr)}}
+#tMethodWrap .seg button[data-m="other"]{grid-column:1/-1}
+@media(min-width:600px){#tMethodWrap .seg{grid-template-columns:repeat(5,1fr)}#tMethodWrap .seg button[data-m="other"]{grid-column:auto}}
 .pf-hero{background:linear-gradient(160deg,#1c7c3b,#0f4d24)}
 .pf-tbl{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
 .pf-tbl th{background:#f6f7f9;color:var(--muted);font-size:10.5px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;padding:9px 14px;text-align:left}
@@ -623,7 +624,7 @@ body.entering #home .row,body.entering #home .sort-row{animation-delay:.26s}body
   <div class="f" id="tPendWrap"><label class="chk"><input type="checkbox" id="tPend" onchange="txnHint()"> Incentive not received yet (pending)</label></div>
   <div class="hint" id="tHint" style="margin:-4px 0 10px"></div>
   <div class="f" id="tMethodWrap"><label>Pay by</label>
-    <div class="seg"><button type="button" data-m="cash" onclick="setMethod('cash')">Cash</button><button type="button" data-m="bank" onclick="setMethod('bank')">Bank</button><button type="button" data-m="mobile" onclick="setMethod('mobile')">Mobile Banking</button><button type="button" data-m="cross" onclick="setMethod('cross')">My Cross</button></div></div>
+    <div class="seg"><button type="button" data-m="cash" onclick="setMethod('cash')">Cash</button><button type="button" data-m="bank" onclick="setMethod('bank')">Bank</button><button type="button" data-m="mobile" onclick="setMethod('mobile')">Mobile Banking</button><button type="button" data-m="cross" onclick="setMethod('cross')">My Cross</button><button type="button" data-m="other" onclick="setMethod('other')">Other</button></div></div>
   <div id="tBankWrap">
     <div class="f"><label>Account Holder *</label><input id="pHolder" autocomplete="off"></div>
     <div class="f"><label>Account Number *</label><input id="pBankAcc" inputmode="numeric" autocomplete="off"></div>
@@ -834,6 +835,7 @@ function paySub(t){
   if(t.method==='bank')return subJoin(esc(p.holder),p.acc?'A/C '+esc(p.acc):'',esc(p.bank),esc(t.note));
   if(t.method==='mobile')return subJoin(esc(p.acc),esc(t.note));
   if(t.method==='transfer')return subJoin('Fund Transfer',esc(t.note));
+  if(t.method==='other')return esc(t.note);
   return esc(t.note);
 }
 const fmtN=n=>r2(n).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -998,6 +1000,7 @@ function entryDetail(e){
     if(t.method==='bank')parts.push('Method: Bank','Holder: '+(p.holder||''),'A/C: '+(p.acc||''),'Bank: '+(p.bank||''));
     else if(t.method==='mobile')parts.push('Method: Mobile Banking','Operator: '+(p.op||''),'Number: '+(p.acc||''));
     else if(t.method==='cross')parts.push('Method: My Cross');
+    else if(t.method==='other')parts.push('Method: Other');
     else parts.push('Method: Cash');}
   if(t.note)parts.push((t.method==='bank'?'Narration: ':'Note: ')+t.note);
   return pdfTxt(parts.join('\n'));
@@ -1011,10 +1014,10 @@ function makeReport(R){
   const all=allEvents().filter(inR);
   const accs=db.accounts.map(a=>({a,d:stmtData({name:a.name,meta:[],rows:accountRows(a),opening:+a.opening||0,from,to})}));
   const sun=stmtData({name:'Sunnah',meta:[],rows:sunnahRows(),opening:0,from,to});
-  const T={credit:0,inc:0,receive:0,cashin:0,withdraw:0,move:0,cash:0,bank:0,mobile:0,cross:0},C={};
-  all.forEach(e=>{const a=evAmt(e),t=e.t;let k=e.k;if(k==='pay')k=t.method==='cross'?'cross':t.method==='mobile'?'mobile':t.method==='cash'?'cash':'bank';else if(k==='transfer')k='bank';
+  const T={credit:0,inc:0,receive:0,cashin:0,withdraw:0,move:0,cash:0,bank:0,mobile:0,other:0,cross:0},C={};
+  all.forEach(e=>{const a=evAmt(e),t=e.t;let k=e.k;if(k==='pay')k=t.method==='cross'?'cross':t.method==='mobile'?'mobile':t.method==='cash'?'cash':t.method==='other'?'other':'bank';else if(k==='transfer')k='bank';
     if(T[k]!=null){T[k]+=a;C[k]=(C[k]||0)+1;}});
-  const paid=T.cash+T.bank+T.mobile,accClose=accs.reduce((x,o)=>x+o.d.close,0),accOpen=accs.reduce((x,o)=>x+o.d.open,0);
+  const paid=T.cash+T.bank+T.mobile+T.other,accClose=accs.reduce((x,o)=>x+o.d.close,0),accOpen=accs.reduce((x,o)=>x+o.d.open,0);
   const pend=db.txns.filter(t=>t.type==='credit'&&t.date<=to&&(t.incStatus==='pending'||(t.incDate&&t.incDate>to)));
   const fp=sha256(JSON.stringify(all.map(e=>[e.t.id,e.k,e.date,evAmt(e)]))).toUpperCase(),RID='SR-'+(R.ym||'ALL').replace('-','')+'-'+fp.slice(0,8);
   const now=new Date(),stamp=fmtD(today())+' '+String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
@@ -1041,7 +1044,7 @@ function makeReport(R){
   y+=32;
   // ---- key figures
   const kf=[['Total balance in accounts',accClose,NAVY,'as on '+fmtD(to)],['Sunnah balance (payable)',sun.close,[80,52,170],'as on '+fmtD(to)],
-    ['Paid to Sunnah',paid,RED,(C.cash||0)+(C.bank||0)+(C.mobile||0)+' payment(s) in period'],['My Cross (profit)',T.cross,GREEN,(C.cross||0)+' entr(ies) in period']];
+    ['Paid to Sunnah',paid,RED,(C.cash||0)+(C.bank||0)+(C.mobile||0)+(C.other||0)+' payment(s) in period'],['My Cross (profit)',T.cross,GREEN,(C.cross||0)+' entr(ies) in period']];
   const kw=(CW-6)/4;kf.forEach((k,i)=>{const x=M+i*(kw+2);doc.setFillColor(255,255,255);doc.setDrawColor(...LINE);doc.roundedRect(x,y,kw,22,1.5,1.5,'FD');
     doc.setFillColor(...k[2]);doc.rect(x,y,1.2,22,'F');font('bold',6.4,MUT);doc.text(doc.splitTextToSize(k[0].toUpperCase(),kw-6),x+4,y+5);
     font('bold',11.5,k[2]);txt(fmtN(k[1]),x+4,y+14);font('normal',6.6,MUT);txt(pdfTxt(k[3]),x+4,y+19);});
@@ -1053,8 +1056,8 @@ function makeReport(R){
   TB(Object.assign(num([1,2]),{head:[['Particulars','Entries','Amount']],columnStyles:{1:{cellWidth:24},2:{cellWidth:38}},body:[
     G('Money received into accounts'),L('Remittance in','credit'),L('Incentive received','inc'),L('Fund received','receive'),
     G('Movements between accounts and cash'),L('Cash withdrawal','withdraw'),L('Account to account transfer','move'),
-    G('Sunnah'),L('Added to Sunnah (manual)','cashin'),L('Paid to Sunnah - Cash','cash'),L('Paid to Sunnah - Bank','bank'),L('Paid to Sunnah - Mobile banking','mobile'),
-    totRow(['    Total paid to Sunnah',String((C.cash||0)+(C.bank||0)+(C.mobile||0)),fmtN(paid)]),L('My Cross (profit)','cross'),
+    G('Sunnah'),L('Added to Sunnah (manual)','cashin'),L('Paid to Sunnah - Cash','cash'),L('Paid to Sunnah - Bank','bank'),L('Paid to Sunnah - Mobile banking','mobile'),L('Paid to Sunnah - Other','other'),
+    totRow(['    Total paid to Sunnah',String((C.cash||0)+(C.bank||0)+(C.mobile||0)+(C.other||0)),fmtN(paid)]),L('My Cross (profit)','cross'),
     G('Balances'),['    Sunnah balance at start','',fmtN(sun.open)],['    Sunnah balance at end','',fmtN(sun.close)],
     ['    Total in accounts at start','',fmtN(accOpen)],totRow(['    Total in accounts at end','',fmtN(accClose)])]}));
   // ---- 2. account balances
@@ -1216,7 +1219,7 @@ function evRow(e,withAcc){
     case 'transfer':return {amt:-a,title:'Paid to Sunnah',sub:subJoin('Fund Transfer',acc,esc(t.note))};
     case 'move':return {amt:0,amtTxt:tk(a),cls:'neu',title:'Account to account transfer',sub:subJoin(''+esc(accName(t.accId))+' → '+esc(accName(t.toAcc)),esc(t.note))};
     case 'pay':if(t.method==='cross')return {amt:-a,title:'My Cross',sub:esc(t.note)};
-      return {amt:-a,title:'Paid to Sunnah'+(t.method==='bank'||t.method==='transfer'?' by Bank':t.method==='mobile'?' by '+esc(t.payTo&&t.payTo.op||'Mobile Banking'):' in Cash'),sub:paySub(t)};
+      return {amt:-a,title:'Paid to Sunnah'+(t.method==='bank'||t.method==='transfer'?' by Bank':t.method==='mobile'?' by '+esc(t.payTo&&t.payTo.op||'Mobile Banking'):t.method==='other'?' (Other)':' in Cash'),sub:paySub(t)};
     case 'cashin':return {amt:a,title:'Added to Sunnah',sub:esc(t.note)};
   }
 }
@@ -1367,7 +1370,7 @@ function setMethod(m){
   document.querySelectorAll('#tMethodWrap [data-m]').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
   $('tBankWrap').style.display=m==='bank'?'block':'none';
   $('tMobWrap').style.display=m==='mobile'?'block':'none';
-  $('tNoteLbl').textContent=m==='bank'?'Narration':'Note';
+  $('tNoteLbl').textContent=m==='bank'?'Narration':m==='other'?'Note *':'Note';
 }
 const hidePayFields=()=>{$('tBankWrap').style.display='none';$('tMobWrap').style.display='none';$('tNoteLbl').textContent='Note';};
 let editTx=null,_editing=false;
@@ -1472,6 +1475,7 @@ function saveTxn(){
     if(amt>accStats(t.accId).bal&&!confirm('Amount is more than account balance. Save anyway?'))return;
   }else if(txnType==='pay'){
     t.method=payMethod;
+    if(payMethod==='other'&&!t.note)return toast('Enter a note for Other');
     if(payMethod==='bank'){
       t.payTo={holder:$('pHolder').value.trim(),acc:$('pBankAcc').value.trim(),bank:$('pBankName').value.trim()};
       if(!t.payTo.holder)return toast('Enter account holder');if(!t.payTo.acc)return toast('Enter account number');if(!t.payTo.bank)return toast('Enter bank name');
