@@ -291,6 +291,7 @@ header{padding-top:calc(12px + var(--safe-area-inset-top,env(safe-area-inset-top
 .seg button{flex:1;white-space:nowrap;border:0;background:transparent;padding:10px 6px;border-radius:8px;font-weight:600;font-size:14px;color:var(--muted);cursor:pointer}
 .seg button.on{background:#fff;color:var(--purple);box-shadow:0 1px 3px rgba(0,0,0,.12)}
 .tx-a.neu{color:var(--blue)}
+.del-entry{display:none;width:100%;margin-top:10px;background:#fff;color:var(--red);border:1px solid #f1b7bf}
 /* ---------- opening animation ---------- */
 #splash{position:fixed;inset:0;z-index:400;display:flex;flex-direction:column;align-items:center;justify-content:center;
   background:radial-gradient(120% 80% at 50% 35%,#15519a 0%,#0b3d75 45%,#062a55 100%);color:#fff;transition:opacity .45s ease,transform .45s ease}
@@ -636,6 +637,7 @@ body.entering #home .row,body.entering #home .sort-row{animation-delay:.26s}body
   <div class="f" id="tToWrap"><label>To</label><select id="tTo" onchange="txnHint()"></select></div>
   <div class="f"><label id="tNoteLbl">Note</label><input id="tNote"></div>
   <div class="mbtns"><button class="btn btn-o" onclick="closeTxn()">Cancel</button><button class="btn btn-p" id="tSave" onclick="saveTxn()">Save</button></div>
+  <button class="btn btn-r del-entry" id="tDel" onclick="deleteEntry()">Delete this entry</button>
 </div></div>
 
 <!-- Pending list modal -->
@@ -1218,7 +1220,7 @@ function evRow(e,withAcc){
     case 'cashin':return {amt:a,title:'Added to Sunnah',sub:esc(t.note)};
   }
 }
-const editable=t=>t.type==='credit'||t.type==='pay';
+const editable=t=>t.type==='credit'||t.type==='pay'||t.type==='receive';
 function sunnahRows(){const rows=[];allEvents().forEach(e=>{const d=sunD(e);if(!d)return;const r=evRow(e,true);rows.push({date:e.date,title:r.title,sub:r.sub,amt:evAmt(e)*d,tx:e.k!=='inc'&&editable(e.t)?e.t.id:null});});return rows;}
 function renderSunnah(){
   const ss=sunStats();
@@ -1271,7 +1273,7 @@ function accountRows(a){
       sub:subJoin(t.party?'From '+esc(t.party):'',noSun(t)?'Not added to Sunnah':'',t.incStatus==='pending'?'<span class="gold">Incentive pending</span>':'',esc(t.note))});}
     else if(e.k==='inc'){const v=incOf(t);bal+=v;rows.push({date:e.date,amt:v,bal,title:'Incentive received '+(t.rate!=null?t.rate:db.rate)+'%',
       sub:'On remittance of '+tk(t.amount)});}
-    else if(e.k==='receive'){bal+=t.amount;rows.push({date:e.date,amt:t.amount,bal,title:'Fund received',sub:subJoin(noSun(t)?'Not added to Sunnah':'',esc(t.note))});}
+    else if(e.k==='receive'){bal+=t.amount;rows.push({date:e.date,amt:t.amount,bal,tx:t.id,title:'Fund received',sub:subJoin(noSun(t)?'Not added to Sunnah':'',esc(t.note))});}
     else if(e.k==='withdraw'){bal-=t.amount;rows.push({date:e.date,amt:-t.amount,bal,title:'Cash withdrawal',sub:esc(t.note)});}
     else if(e.k==='transfer'){bal-=t.amount;rows.push({date:e.date,amt:-t.amount,bal,title:'Fund transfer to Sunnah',sub:esc(t.note)});}
     else if(e.k==='move'){const out=t.accId===a.id;bal+=out?-t.amount:t.amount;
@@ -1369,7 +1371,7 @@ function setMethod(m){
 }
 const hidePayFields=()=>{$('tBankWrap').style.display='none';$('tMobWrap').style.display='none';$('tNoteLbl').textContent='Note';};
 let editTx=null,_editing=false;
-function editReset(){if(!_editing){editTx=null;$('tSave').textContent='Save';}}
+function editReset(){if(!_editing){editTx=null;$('tSave').textContent='Save';$('tDel').style.display='none';}}
 function openTxn(type){
   editReset();unmountInline();txnType=type;
   $('tPendWrap').style.display=type==='credit'?'block':'none';
@@ -1432,18 +1434,26 @@ function txnHint(){
   else if(txnType==='pay'){const c=sunStats().bal;
     if(v>c){h.className='warn';h.textContent=`More than Sunnah balance (${tk(c)})`;}}
 }
-// open a saved remittance or Sunnah payment in its form, filled in
+// delete a fund receive entered by mistake; its id is remembered so sync never brings it back
+function deleteEntry(){
+  const o=editTx;if(!o||o.type!=='receive')return;
+  if(!confirm('Delete this Fund Receive of '+tk(o.amount)+'?'+(noSun(o)?'':'\nIt will also be removed from the Sunnah balance.')+'\nThis cannot be undone.'))return;
+  db.txns=db.txns.filter(t=>t.id!==o.id);db.deleted=(db.deleted||[]).concat(o.id);
+  editTx=null;save();closeTxn();render();toast('Entry deleted');
+}
+// open a saved remittance, fund receive or Sunnah payment in its form, filled in
 function openEdit(id){
   const t=db.txns.find(x=>x.id===id);if(!t||!editable(t))return;
   editTx=t;_editing=true;
   try{
-    if(t.type==='credit'){openTxn('credit');$('txnTitle').textContent='Edit Remittance';
+    if(t.type==='receive'){openTxn('receive');$('txnTitle').textContent='Edit Fund Receive';$('tNoSun').checked=noSun(t);}
+    else if(t.type==='credit'){openTxn('credit');$('txnTitle').textContent='Edit Remittance';
       $('tPend').checked=t.incStatus==='pending';$('tNoSun').checked=noSun(t);}
     else{const m=t.method==='transfer'?'bank':(t.method||'cash');openPay(m);$('txnTitle').textContent='Edit Sunnah Payment';
       const p=t.payTo||{};$('pHolder').value=p.holder||'';$('pBankAcc').value=m==='bank'?p.acc||'':'';$('pBankName').value=p.bank||'';
       $('pOp').value=p.op||'';$('pMobAcc').value=m==='mobile'?p.acc||'':'';}
   }finally{_editing=false;}
-  $('tDate').value=t.date;$('tAmt').value=t.amount;$('tNote').value=t.note||'';$('tSave').textContent='Save changes';txnHint();
+  $('tDate').value=t.date;$('tAmt').value=t.amount;$('tNote').value=t.note||'';$('tSave').textContent='Save changes';$('tDel').style.display=t.type==='receive'?'block':'none';txnHint();
 }
 document.addEventListener('click',e=>{if(e.target.closest('.tapbal'))return;const r=e.target.closest('[data-tx]');if(r)openEdit(r.dataset.tx);});
 function saveTxn(){
@@ -1473,6 +1483,7 @@ function saveTxn(){
   }
   if(editTx){
     const o=editTx;
+    if(o.type==='receive'){t.accId=o.accId;delete t.toSun;}
     if(o.type==='credit'){t.accId=o.accId;t.rate=o.rate!=null?o.rate:db.rate;t.inc=r2(amt*t.rate/100);
       if(t.incStatus==='received'){t.incDate=o.incStatus==='received'&&o.incDate?o.incDate:date;t.incCreated=o.incCreated||Date.now();}}
     if(!confirm('Save changes to this entry?'))return;
@@ -1608,7 +1619,7 @@ function mergeDb(a,b){
   const byKey=(k)=>(x,y)=>((x[k]||0)-(y[k]||0))||(x.id<y.id?-1:x.id>y.id?1:0);
   return {
     accounts:[...accs.values()].map(x=>oneName(Object.assign({},x))).filter(x=>!dead.has(x.id)&&(x.ts||0)>=resetAt).sort(byKey('ts')),
-    txns:[...txs.values()].filter(t=>(t.created||0)>=resetAt).sort(byKey('created')),
+    txns:[...txs.values()].filter(t=>(t.created||0)>=resetAt&&!dead.has(t.id)).sort(byKey('created')),
     rate:set.rate!=null?set.rate:2.5,setUpd:set.setUpd||0,deleted:[...dead].sort(),resetAt,version:4,openCash:0,pin:pin||null
   };
 }
