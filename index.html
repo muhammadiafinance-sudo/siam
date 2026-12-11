@@ -727,7 +727,7 @@ if(isNative)document.documentElement.classList.add('native');
 const $=id=>document.getElementById(id);
 let db={accounts:[],txns:[],rate:2.5,openCash:0,version:4};
 let curAcc=null,txnType='credit',editingAcc=null,rcvId=null;
-const LOCK_AFTER=30000;let manualLogin=false,awayAt=0,pinBuf='',pinMode='unlock',pinFirst='',pinFails=0,pinWaitUntil=0,pinDone=null;
+const LOCK_AFTER=5*60000;let lastActive=Date.now(),manualLogin=false,awayAt=0,pinBuf='',pinMode='unlock',pinFirst='',pinFails=0,pinWaitUntil=0,pinDone=null;
 let fbAuth=null,fbFs=null,fbUser=null,fbUnsub=null,pushTimer=null,lastRemote=null,syncState='off',syncErr='',lastSync=null;
 
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
@@ -1521,6 +1521,9 @@ function hideBal(){document.querySelectorAll('.bal-out').forEach(el=>el.classLis
 // while hidden, tapping a balance reveals it instead of opening the item underneath
 document.addEventListener('click',e=>{const el=e.target.closest('.tapbal[data-k]');if(el&&balHidden(el.dataset.k)){e.stopPropagation();e.preventDefault();showBal(el.dataset.k);}},true);
 document.addEventListener('visibilitychange',()=>{if(document.hidden){hideBal();awayAt=Date.now();}else if(awayAt&&Date.now()-awayAt>LOCK_AFTER)lockApp();});
+// PIN lock after 5 minutes without use; a freshly opened app (closed from Recents / tab closed) locks at start
+['pointerdown','keydown','touchstart','wheel','scroll'].forEach(ev=>document.addEventListener(ev,()=>{lastActive=Date.now();},{passive:true,capture:true}));
+setInterval(()=>{if(!document.hidden&&Date.now()-lastActive>LOCK_AFTER)lockApp();},15000);
 function saveHideBal(){db.hideBal=$('hideBalInput').checked;shownBal.forEach(t=>clearTimeout(t));shownBal.clear();save();render();toast(db.hideBal?'Balances hidden until tapped':'Balances always shown');}
 
 /* ---------- menu, settings, backup ---------- */
